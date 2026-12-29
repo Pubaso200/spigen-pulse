@@ -196,6 +196,16 @@ adb install -r android/SpigenPulse.apk
   - [RcspCodec.java](android/src/dev/ryoku/spigenpulse/RcspCodec.java) — matching pure-Java RCSP core for Android
   - [themes.py](themes.py) & [ThemePalette.java](android/src/dev/ryoku/spigenpulse/ThemePalette.java) — synchronized 9-theme system
 
+## Known Issues & Limitations
+
+- **Single BLE Control Connection at a Time:** The Spigen SA-HP P10 (`SA-HP P10-APP`) only allows **one** active BLE GATT control connection at a time. If your phone (Spigen Pulse Android or the official Spigen app) holds BLE, Linux and Windows will show *"BLE not advertising (close phone app & retry)"* until you close/disconnect it on the phone. Classic A2DP audio stays unaffected.
+- **BLE Reconnect / Stale Cache:** If the headset goes to sleep or switches devices, Android/Linux/Windows may briefly show *"Connecting GATT…"* or *"P10 not advertising (retrying…)"*. Tapping **Refresh** cancels any hung attempt and runs a fresh low-latency scan automatically (Android has a 5.5 s / 8 s connect timeout; Linux recovers after 12 s).
+- **Windows SmartScreen Warning:** `SpigenPulse.exe` is unsigned (no paid EV code-signing certificate). Windows may show *"Windows protected your PC"* — click **More info → Run anyway**.
+- **Windows Hardware Testing:** The Windows app is unit-tested under Wine + Windows Python 3.12 and built on GitHub Actions `windows-latest`, but live WinRT BLE (`bleak`) and `pycaw` WASAPI volume have not yet been verified on a physical Windows 10/11 PC with an SA-HP P10. Please open an issue if you hit anything on Windows!
+- **Android Sideloading:** The APK is self-signed (not on Google Play), so Android will ask you to allow *Install unknown apps* once. Tested live on Android 17 (API 37); older Android 7–11 devices require Location permission for BLE scanning.
+- **Linux `Frosted` Theme Blur:** GTK4 CSS does not support `backdrop-filter`. Translucent glass works everywhere, and real background blur requires compositor blur enabled (e.g., Hyprland, KWin, etc.).
+- **Optional Linux Tools:** If `pactl` (`pipewire-pulse` / `pulseaudio-utils`) or `playerctl` are not installed, volume/codec switching or media controls degrade gracefully instead of crashing. Run `spigen-pulse --check` to see the exact install command for your distro.
+
 ## Troubleshooting
 
 - **Linux/Windows stuck on `"BLE not advertising (close phone app & retry)"`:** the SA-HP P10 exposes a single BLE GATT control link (`SA-HP P10-APP`). If your phone's Spigen app (or Android Spigen Pulse) is actively connected to it, close/disconnect it on the phone first and tap **Refresh** on desktop.
