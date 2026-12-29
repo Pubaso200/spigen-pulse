@@ -13,6 +13,7 @@ import android.bluetooth.BluetoothProfile;
 import android.bluetooth.le.BluetoothLeScanner;
 import android.bluetooth.le.ScanCallback;
 import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
 import android.content.Context;
 import android.os.Build;
 import android.os.Handler;
@@ -57,8 +58,12 @@ public final class BleController {
     private boolean scanning = false;
     private boolean manualDisconnect = false;
     private boolean closing = false;
+    private boolean directAttemptFailed = false;
     private int sn = 1;
     private String hintMac;
+    private Runnable connectTimeoutTask = null;
+    private Runnable scanTimeoutTask = null;
+    private Runnable retryTask = null;
 
     private static final class WriteOp {
         final byte[] data;
@@ -123,9 +128,61 @@ public final class BleController {
         });
     }
 
+    private void cancelTimers() {
+        if (connectTimeoutTask != null) {
+            main.removeCallbacks(connectTimeoutTask);
+            connectTimeoutTask = null;
+        }
+        if (scanTimeoutTask != null) {
+            main.removeCallbacks(scanTimeoutTask);
+            scanTimeoutTask = null;
+        }
+        if (retryTask != null) {
+            main.removeCallbacks(retryTask);
+            retryTask = null;
+        }
+    }
+
+    private void closeGattQuietly() {
+        BluetoothGatt g = gatt;
+        gatt = null;
+        writeChar = null;
+        batteryChar = null;
+        writeQueue.clear();
+        writeInFlight = false;
+        parser.reset();
+        if (g != null) {
+            try {
+                g.disconnect();
+            } catch (Throwable ignored) {
+            }
+            try {
+                g.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void scheduleRetry(long delayMs) {
+        if (retryTask != null) main.removeCallbacks(retryTask);
+        retryTask = new Runnable() {
+            @Override
+            public void run() {
+                retryTask = null;
+                if (!manualDisconnect && !closing && !state.connected && !state.connecting) {
+                    start();
+                }
+            }
+        };
+        main.postDelayed(retryTask, delayMs);
+    }
+
     public void start() {
         manualDisconnect = false;
         if (adapter == null || !adapter.isEnabled()) {
+            cancelTimers();
+            stopScan();
+            closeGattQuietly();
             synchronized (state) {
                 state.connected = false;
                 state.connecting = false;
@@ -146,28 +203,24 @@ public final class BleController {
     public void reconnectNow() {
         manualDisconnect = false;
         synchronized (state) {
-            if (state.connected || state.connecting) return;
+            if (state.connected) return;
+        }
+        // Always cancel any hung GATT connect / scan so tapping Connect or Refresh recovers immediately!
+        cancelTimers();
+        stopScan();
+        closeGattQuietly();
+        directAttemptFailed = true; // prefer fresh LE scan on manual retry
+        synchronized (state) {
+            state.connecting = false;
         }
         start();
     }
 
     public void disconnect() {
         manualDisconnect = true;
+        cancelTimers();
         stopScan();
-        BluetoothGatt g = gatt;
-        gatt = null;
-        writeChar = null;
-        batteryChar = null;
-        writeQueue.clear();
-        writeInFlight = false;
-        parser.reset();
-        if (g != null) {
-            try {
-                g.disconnect();
-                g.close();
-            } catch (Throwable ignored) {
-            }
-        }
+        closeGattQuietly();
         synchronized (state) {
             state.connected = false;
             state.connecting = false;
@@ -208,17 +261,17 @@ public final class BleController {
     }
 
     private void tryDirectOrScan() {
-        // 1. If we remember the BLE MAC, try direct connect first (fast!).
-        if (!hintMac.isEmpty() && BluetoothAdapter.checkBluetoothAddress(hintMac)) {
+        // Try cached BLE MAC once quickly; on timeout/failure fall straight back to LE scan.
+        if (!directAttemptFailed && !hintMac.isEmpty() && BluetoothAdapter.checkBluetoothAddress(hintMac)) {
             try {
                 BluetoothDevice cached = adapter.getRemoteDevice(hintMac);
                 log("BLE", "Connecting " + hintMac + "…");
-                connectDevice(cached);
+                connectDevice(cached, true);
                 return;
             } catch (Throwable ignored) {
             }
         }
-        // 2. Otherwise start a short BLE scan (also checks bonded candidates on timeout).
+        directAttemptFailed = false;
         startScan();
     }
 
@@ -244,7 +297,7 @@ public final class BleController {
             log("SCAN", (name != null ? name : "?") + " " + addr);
             if (rank >= 5) {
                 stopScan();
-                connectDevice(dev);
+                connectDevice(dev, false);
             }
         }
 
@@ -280,7 +333,10 @@ public final class BleController {
         }
         emit();
         try {
-            scanner.startScan(scanCallback);
+            ScanSettings settings = new ScanSettings.Builder()
+                    .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                    .build();
+            scanner.startScan(null, settings, scanCallback);
         } catch (Throwable e) {
             scanning = false;
             log("ERR", "Scan start err: " + e.getMessage());
@@ -292,9 +348,11 @@ public final class BleController {
             return;
         }
 
-        main.postDelayed(new Runnable() {
+        if (scanTimeoutTask != null) main.removeCallbacks(scanTimeoutTask);
+        scanTimeoutTask = new Runnable() {
             @Override
             public void run() {
+                scanTimeoutTask = null;
                 if (!scanning || closing || manualDisconnect) return;
                 stopScan();
                 BluetoothDevice best = null;
@@ -328,20 +386,26 @@ public final class BleController {
                     }
                 }
                 if (best != null) {
-                    connectDevice(best);
+                    connectDevice(best, false);
                 } else {
                     synchronized (state) {
                         state.connected = false;
                         state.connecting = false;
-                        state.statusText = "P10 BLE not found (tap Refresh)";
+                        state.statusText = "P10 not advertising (retrying…)";
                     }
                     emit();
+                    scheduleRetry(5000);
                 }
             }
-        }, 6000);
+        };
+        main.postDelayed(scanTimeoutTask, 6500);
     }
 
     private void stopScan() {
+        if (scanTimeoutTask != null) {
+            main.removeCallbacks(scanTimeoutTask);
+            scanTimeoutTask = null;
+        }
         if (!scanning) return;
         scanning = false;
         try {
@@ -350,15 +414,13 @@ public final class BleController {
         }
     }
 
-    private void connectDevice(BluetoothDevice device) {
+    private void connectDevice(BluetoothDevice device, final boolean fromCachedHint) {
         if (closing || manualDisconnect) return;
-        if (gatt != null) {
-            try {
-                gatt.close();
-            } catch (Throwable ignored) {
-            }
-            gatt = null;
+        if (connectTimeoutTask != null) {
+            main.removeCallbacks(connectTimeoutTask);
+            connectTimeoutTask = null;
         }
+        closeGattQuietly();
         synchronized (state) {
             state.connecting = true;
             state.bleMac = device.getAddress().toUpperCase(Locale.ROOT);
@@ -375,10 +437,35 @@ public final class BleController {
             log("ERR", "connectGatt: " + e.getMessage());
             synchronized (state) {
                 state.connecting = false;
-                state.statusText = "Connect error";
+                state.statusText = "Connect error (retrying…)";
             }
             emit();
+            scheduleRetry(4000);
+            return;
         }
+
+        // Prevent Android BLE stack from hanging 30s on stale/unavailable GATT peer
+        connectTimeoutTask = new Runnable() {
+            @Override
+            public void run() {
+                connectTimeoutTask = null;
+                if (closing || manualDisconnect || state.connected) return;
+                log("BLE", "GATT connect timed out; switching to fresh scan");
+                closeGattQuietly();
+                if (fromCachedHint) {
+                    directAttemptFailed = true;
+                    startScan();
+                } else {
+                    synchronized (state) {
+                        state.connecting = false;
+                        state.statusText = "P10 not advertising (retrying…)";
+                    }
+                    emit();
+                    scheduleRetry(4500);
+                }
+            }
+        };
+        main.postDelayed(connectTimeoutTask, fromCachedHint ? 5500 : 8000);
     }
 
     private final BluetoothGattCallback gattCallback = new BluetoothGattCallback() {
@@ -386,6 +473,11 @@ public final class BleController {
         public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
             if (closing) return;
             if (newState == BluetoothProfile.STATE_CONNECTED) {
+                if (connectTimeoutTask != null) {
+                    main.removeCallbacks(connectTimeoutTask);
+                    connectTimeoutTask = null;
+                }
+                directAttemptFailed = false;
                 log("OK", "GATT connected " + g.getDevice().getAddress());
                 parser.reset();
                 writeQueue.clear();
@@ -396,17 +488,23 @@ public final class BleController {
                     log("ERR", "discoverServices: " + e.getMessage());
                 }
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                if (connectTimeoutTask != null) {
+                    main.removeCallbacks(connectTimeoutTask);
+                    connectTimeoutTask = null;
+                }
                 log("BLE", "Disconnected (status=" + status + ")");
-                writeChar = null;
-                batteryChar = null;
-                writeQueue.clear();
-                writeInFlight = false;
-                parser.reset();
+                if (gatt == g) {
+                    writeChar = null;
+                    batteryChar = null;
+                    writeQueue.clear();
+                    writeInFlight = false;
+                    parser.reset();
+                    gatt = null;
+                }
                 try {
                     g.close();
                 } catch (Throwable ignored) {
                 }
-                if (gatt == g) gatt = null;
                 synchronized (state) {
                     state.connected = false;
                     state.connecting = false;
@@ -414,16 +512,8 @@ public final class BleController {
                 }
                 emit();
                 if (!manualDisconnect && !closing) {
-                    main.postDelayed(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (!manualDisconnect && !closing && !state.connected && !state.connecting) {
-                                // Clear hint if direct connect failed repeatedly and let scan find it
-                                if (status != 0) hintMac = "";
-                                start();
-                            }
-                        }
-                    }, 3500);
+                    if (status != 0) directAttemptFailed = true;
+                    scheduleRetry(3500);
                 }
             }
         }

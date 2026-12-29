@@ -273,9 +273,13 @@ class BleakSpigenController:
             with self._state_lock:
                 self.state.connected = False
                 self.state.connecting = False
-                self.state.status_text = "BLE error"
+                self.state.status_text = "BLE error (retrying…)"
             self._log("ERR", str(e))
             self._emit()
+            if not self._manual_disconnect and not self._closing:
+                await asyncio.sleep(6.0)
+                if not self._manual_disconnect and not self._closing:
+                    asyncio.create_task(self._connect_loop())
 
     async def _write_async(self, pkt: bytes, label: str = "") -> bool:
         client = self._client

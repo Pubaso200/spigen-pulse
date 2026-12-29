@@ -77,6 +77,7 @@ class SpigenBleController:
         self._closing = False
         self._reconnect_id: int | None = None
         self._manual_disconnect = False
+        self._connect_started_at = 0.0
 
         self._signal_match = self.bus.add_signal_receiver(
             self._on_props_changed,
@@ -144,6 +145,7 @@ class SpigenBleController:
                 return
             self.state.connecting = True
             self.state.status_text = "Connecting BLE…"
+            self._connect_started_at = time.monotonic()
         self._emit()
         self.executor.submit(self._connect_worker)
 
@@ -151,8 +153,12 @@ class SpigenBleController:
         self._manual_disconnect = False
         self._cancel_reconnect()
         with self._state_lock:
-            if self.state.connected or self.state.connecting:
+            if self.state.connected:
                 return
+            # Allow manual Refresh to recover if a previous connect hung > 12s
+            if self.state.connecting and (time.monotonic() - self._connect_started_at) < 12.0:
+                return
+            self.state.connecting = False
         self.start()
 
     def disconnect(self) -> None:
