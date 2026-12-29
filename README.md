@@ -15,6 +15,20 @@
 
 ---
 
+## Download (No Terminal Needed for Windows & Android!)
+
+Grab the latest ready-to-run installers from **[Releases (v1.0.0)](https://github.com/Pubaso200/spigen-pulse/releases/latest)**:
+
+| Platform | File | How to Install |
+| --- | --- | --- |
+| **Windows 10 / 11** | [`SpigenPulse.exe`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.0/SpigenPulse.exe) *(14 MB)* | Download & double-click — no Python, no terminal needed |
+| **Android 7.0 – 17** | [`SpigenPulse-v1.0.0.apk`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.0/SpigenPulse-v1.0.0.apk) *(345 KB)* | Download on phone & tap to install |
+| **Arch / CachyOS / Manjaro / EndeavourOS** | [`spigen-pulse-1.0.0-1-any.pkg.tar.zst`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.0/spigen-pulse-1.0.0-1-any.pkg.tar.zst) *(625 KB)* | `sudo pacman -U spigen-pulse-1.0.0-1-any.pkg.tar.zst` |
+| **All Other Linux Distros** | [`spigen-pulse-v1.0.0-linux.tar.gz`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.0/spigen-pulse-v1.0.0-linux.tar.gz) *(402 KB)* | Extract & run `./install.sh --install-deps` |
+| **Checksums** | [`SHA256SUMS.txt`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.0/SHA256SUMS.txt) | Verify download integrity |
+
+---
+
 ## Screenshots
 
 ### Linux — Native GTK4 + Libadwaita + Cairo

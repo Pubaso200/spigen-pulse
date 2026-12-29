@@ -20,6 +20,20 @@ optdepends=(
     'bluez-utils: optional bluetoothctl fallback'
 )
 
+build() {
+    local srcdir="${startdir}/.."
+    mkdir -p "$srcdir/_icons"
+    python3 - "$srcdir/icon.png" "$srcdir/_icons" <<'PY'
+import sys, pathlib, gi
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf
+src, root = sys.argv[1], pathlib.Path(sys.argv[2])
+for sz in (48, 64, 128, 256, 512):
+    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(src, sz, sz, True)
+    pb.savev(str(root / f"{sz}.png"), "png", [], [])
+PY
+}
+
 package() {
     local srcdir="${startdir}/.."
     install -dm755 "$pkgdir/usr/share/spigen-pulse"
@@ -48,15 +62,8 @@ Keywords=headphones;bluetooth;spigen;p10;anc;eq;
 StartupWMClass=dev.ryoku.spigenpulse
 EOF
 
-    python3 - "$srcdir/icon.png" "$pkgdir/usr/share/icons/hicolor" <<'PY'
-import sys, pathlib, gi
-gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf
-src, root = sys.argv[1], pathlib.Path(sys.argv[2])
-for sz in (48, 64, 128, 256, 512):
-    out = root / f"{sz}x{sz}" / "apps"
-    out.mkdir(parents=True, exist_ok=True)
-    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(src, sz, sz, True)
-    pb.savev(str(out / "spigen-pulse.png"), "png", [], [])
-PY
+    for sz in 48 64 128 256 512; do
+        install -Dm644 "$srcdir/_icons/${sz}.png" "$pkgdir/usr/share/icons/hicolor/${sz}x${sz}/apps/spigen-pulse.png"
+    done
+    rm -rf "$srcdir/_icons"
 }
