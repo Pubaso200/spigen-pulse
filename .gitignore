@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Build & packaging outputs
+build/
+dist/
+*.spec.bak
+*.pkg.tar.*
+*.rpm
+*.deb
+*.AppImage
+*.flatpak
+.flatpak-builder/
+android/build/
+*.apk
+*.apk.idsig
+*.aab
+*.jks
+*.keystore
+
+# Runtime / user files
+*.log
+*.tmp
+settings.json
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

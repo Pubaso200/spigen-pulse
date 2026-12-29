@@ -1,0 +1,59 @@
+app-id: dev.ryoku.spigenpulse
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+command: spigen-pulse
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  # Required for direct BlueZ BLE GATT & RCSP control over system D-Bus
+  - --system-talk-name=org.bluez
+  # Required for optional MPRIS playback controls
+  - --talk-name=org.mpris.MediaPlayer2.*
+
+modules:
+  - name: dbus-python
+    buildsystem: meson
+    sources:
+      - type: archive
+        url: https://dbus.freedesktop.org/releases/dbus-python/dbus-python-1.3.2.tar.gz
+        sha256: ad67819308618b5069537be237f8e68ca1c7fcc95ee4a121fe6845b1418248f8
+
+  - name: spigen-pulse
+    buildsystem: simple
+    build-commands:
+      - install -dm755 /app/share/spigen-pulse
+      - install -m644 app.py backend.py ble_ctrl.py rcsp.py themes.py deps.py hero.png icon.png /app/share/spigen-pulse/
+      - install -Dm755 spigen-pulse /app/bin/spigen-pulse
+      - |
+        cat > /app/share/applications/dev.ryoku.spigenpulse.desktop <<'EOF'
+        [Desktop Entry]
+        Type=Application
+        Name=Spigen Pulse
+        Comment=Companion app for Spigen Audio SA-HP P10 headphones
+        Exec=spigen-pulse
+        Icon=dev.ryoku.spigenpulse
+        Terminal=false
+        Categories=AudioVideo;Audio;
+        Keywords=headphones;bluetooth;spigen;p10;anc;eq;
+        StartupWMClass=dev.ryoku.spigenpulse
+        EOF
+      - |
+        python3 - icon.png /app/share/icons/hicolor <<'PY'
+        import sys, pathlib, gi
+        gi.require_version("GdkPixbuf", "2.0")
+        from gi.repository import GdkPixbuf
+        src, root = sys.argv[1], pathlib.Path(sys.argv[2])
+        for sz in (48, 64, 128, 256, 512):
+            out = root / f"{sz}x{sz}" / "apps"
+            out.mkdir(parents=True, exist_ok=True)
+            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(src, sz, sz, True)
+            pb.savev(str(out / "dev.ryoku.spigenpulse.png"), "png", [], [])
+        PY
+    sources:
+      - type: dir
+        path: ..

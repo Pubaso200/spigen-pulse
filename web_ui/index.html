@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spigen Pulse</title>
+  <link rel="icon" type="image/png" href="/icon.png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand" title="Spigen Pulse — Developed by Asmit Upadhyay">
+        <span class="brand-name">SPIGEN PULSE</span>
+        <span class="brand-sub">SA-HP P10</span>
+      </div>
+      <div class="topbar-actions">
+        <button id="simpleToggle" class="pill-toggle" type="button">Simple</button>
+        <button id="refreshBtn" class="ghost-btn" type="button">Refresh</button>
+      </div>
+    </header>
+
+    <!-- Pro View -->
+    <main id="proView" class="view">
+      <section class="hero">
+        <div class="hero-grid">
+          <div class="hero-left">
+            <span class="eyebrow">ACTIVE NOISE CONTROL</span>
+            <h1 id="heroName" class="display">SA-HP P10</h1>
+            <div class="status-row">
+              <span id="blePill" class="status-dot">BLE WAIT</span>
+            </div>
+            <div id="heroMeta" class="mono-dim">Searching for Bluetooth…</div>
+          </div>
+
+          <div class="hero-center">
+            <canvas id="heroCanvas" width="384" height="384"></canvas>
+          </div>
+
+          <div class="hero-right">
+            <canvas id="batteryCanvas" width="112" height="112"></canvas>
+            <button id="connBtn" class="solid-btn" type="button">Connect</button>
+            <span id="bleHint" class="mono-dim"></span>
+          </div>
+        </div>
+
+        <div class="anc-stack">
+          <div class="anc-dock">
+            <button class="anc-pill" data-top="anc" type="button">Noise Cancel</button>
+            <button class="anc-pill" data-top="off" type="button">Off</button>
+            <button class="anc-pill" data-top="transparency" type="button">Transparency</button>
+          </div>
+          <div id="sceneRow" class="chip-row"></div>
+          <div id="levelRow" class="chip-row">
+            <span class="eyebrow">STRENGTH</span>
+            <button class="chip" data-lvl="0" type="button">Gentle</button>
+            <button class="chip" data-lvl="1" type="button">Balanced</button>
+            <button class="chip" data-lvl="2" type="button">Max</button>
+          </div>
+          <p id="ancDesc" class="sub center">Connecting to SA-HP P10 hardware controls…</p>
+        </div>
+      </section>
+
+      <section class="surface">
+        <nav class="tab-bar">
+          <button class="tab tab-on" data-tab="control" type="button">Control</button>
+          <button class="tab" data-tab="eq" type="button">Hardware EQ</button>
+          <button class="tab" data-tab="buttons" type="button">Buttons</button>
+          <button class="tab" data-tab="settings" type="button">Settings</button>
+          <button class="tab" data-tab="system" type="button">System</button>
+        </nav>
+
+        <div class="tab-panels">
+          <div id="tab-control" class="panel active">
+            <div class="card">
+              <div class="row-head"><span class="eyebrow">SYSTEM VOLUME</span></div>
+              <div class="vol-row">
+                <button id="muteBtn" class="ghost-btn" type="button">Mute</button>
+                <input id="volSlider" type="range" min="0" max="100" value="50">
+                <span id="volLbl" class="mono right">--%</span>
+              </div>
+              <p id="audioHint" class="mono-dim"></p>
+            </div>
+
+            <div class="card row-between">
+              <div>
+                <div class="eyebrow">LOW-LATENCY GAMING MODE</div>
+                <div class="sub">Hardware flag stored on your SA-HP P10 for tighter audio sync</div>
+              </div>
+              <label class="switch"><input id="gamingSwitch" type="checkbox"><span class="slider"></span></label>
+            </div>
+
+            <div class="card row-between">
+              <div>
+                <div class="eyebrow">MEDIA CONTROLS</div>
+                <div class="mono-dim">Global media keys (Prev / Play-Pause / Next)</div>
+              </div>
+              <div class="btn-group">
+                <button class="ghost-btn" data-media="previous" type="button">Prev</button>
+                <button class="ghost-btn" data-media="play-pause" type="button">Play / Pause</button>
+                <button class="ghost-btn" data-media="next" type="button">Next</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="tab-eq" class="panel">
+            <div class="row-between">
+              <span class="eyebrow">ONBOARD 10-BAND DSP EQUALIZER (±8 dB · STORED ON P10)</span>
+              <button id="readEqBtn" class="ghost-btn" type="button">Read from P10</button>
+            </div>
+            <div id="presetRow" class="chip-row wrap"></div>
+            <div class="card eq-card">
+              <canvas id="eqCanvas" width="760" height="200"></canvas>
+              <div id="eqFaders" class="eq-faders"></div>
+              <p class="mono-dim center">Smooth live DSP curve · flashes straight to headset memory.</p>
+            </div>
+          </div>
+
+          <div id="tab-buttons" class="panel">
+            <span class="eyebrow">HARDWARE BUTTON REMAPPING (STORED ON P10)</span>
+            <div id="remapCard" class="card kv-list"></div>
+          </div>
+
+          <div id="tab-settings" class="panel">
+            <div class="card">
+              <span class="eyebrow">APP THEME (LIVE HOT-SWAP)</span>
+              <div id="themeGrid" class="theme-grid"></div>
+            </div>
+            <div class="card">
+              <div class="row-between">
+                <span class="eyebrow">ANIMATIONS &amp; OPTIMIZATION</span>
+                <span id="perfLbl" class="mono-dim">VSync active</span>
+              </div>
+              <div class="kv-row">
+                <div>
+                  <div class="mono">Legacy Compatibility Mode</div>
+                  <div class="mono-dim">Disables animations &amp; transitions for older hardware</div>
+                </div>
+                <label class="switch"><input id="swLegacy" type="checkbox"><span class="slider"></span></label>
+              </div>
+              <div class="kv-row">
+                <span class="mono">Frame Rate Target</span>
+                <div class="chip-row" id="fpsRow">
+                  <button class="chip" data-fps="auto" type="button">Auto</button>
+                  <button class="chip" data-fps="60" type="button">60 FPS</button>
+                  <button class="chip" data-fps="120" type="button">120 FPS</button>
+                </div>
+              </div>
+              <div class="kv-row">
+                <span class="mono">Animation Intensity</span>
+                <div class="chip-row" id="intensityRow">
+                  <button class="chip" data-int="subtle" type="button">Subtle</button>
+                  <button class="chip" data-int="balanced" type="button">Balanced</button>
+                  <button class="chip" data-int="expressive" type="button">Expressive</button>
+                </div>
+              </div>
+              <div class="kv-row">
+                <span class="mono">Status Poll Rate</span>
+                <div class="chip-row" id="pollRow">
+                  <button class="chip" data-poll="fast" type="button">Fast 1s</button>
+                  <button class="chip" data-poll="balanced" type="button">Balanced 1.5s</button>
+                  <button class="chip" data-poll="eco" type="button">Eco 3.5s</button>
+                </div>
+              </div>
+              <div class="kv-row">
+                <div>
+                  <div class="mono">Pause Animations When Unfocused</div>
+                  <div class="mono-dim">Drops animation CPU when another window is active</div>
+                </div>
+                <label class="switch"><input id="swPause" type="checkbox"><span class="slider"></span></label>
+              </div>
+              <div class="kv-row">
+                <div>
+                  <div class="mono">Headphone Floating Motion</div>
+                  <div class="mono-dim">Gentle breathing hover motion on the SA-HP P10 hero</div>
+                </div>
+                <label class="switch"><input id="swFloat" type="checkbox"><span class="slider"></span></label>
+              </div>
+              <div class="kv-row">
+                <div>
+                  <div class="mono">Acoustic Orbit Particles</div>
+                  <div class="mono-dim">Orbiting micro-dots &amp; comet highlight on the ANC ring</div>
+                </div>
+                <label class="switch"><input id="swParticles" type="checkbox"><span class="slider"></span></label>
+              </div>
+              <div class="kv-row">
+                <div>
+                  <div class="mono">Harman Target Curve Overlay</div>
+                  <div class="mono-dim">Show dashed reference curve inside the Hardware EQ graph</div>
+                </div>
+                <label class="switch"><input id="swHarman" type="checkbox"><span class="slider"></span></label>
+              </div>
+            </div>
+            <button id="resetSettingsBtn" class="ghost-btn self-start" type="button">Reset All App Settings to Defaults</button>
+          </div>
+
+          <div id="tab-system" class="panel">
+            <div class="row-between">
+              <span class="eyebrow">SLEEP TIMER &amp; PROTOCOL INSPECTOR</span>
+              <button id="copyJsonBtn" class="ghost-btn" type="button">Copy JSON</button>
+            </div>
+            <div class="card">
+              <span class="eyebrow">AUTO POWER-OFF TIMER (HARDWARE)</span>
+              <div id="sleepRow" class="chip-row wrap"></div>
+            </div>
+            <div id="sysInfoCard" class="card kv-list"></div>
+            <div class="card">
+              <span class="eyebrow">LIVE RCSP PACKET LOG</span>
+              <pre id="packetLog" class="console">No BLE packets yet.</pre>
+            </div>
+            <p class="mono-dim center credit">Spigen Pulse · Developed by Asmit Upadhyay</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Simple View -->
+    <main id="simpleView" class="view hidden">
+      <div class="simple-wrap">
+        <div class="simple-hero">
+          <canvas id="simpleHeroCanvas" width="304" height="304"></canvas>
+          <div>
+            <h1 id="sTitle" class="display">Headphones Ready</h1>
+            <p id="sSub" class="sub">Battery: --</p>
+            <button id="sConnBtn" class="ghost-btn" type="button">Connect</button>
+          </div>
+        </div>
+        <div class="big-grid-3">
+          <button class="big-btn" data-top="anc" type="button">Block Noise</button>
+          <button class="big-btn" data-top="transparency" type="button">Hear Around</button>
+          <button class="big-btn" data-top="off" type="button">Normal</button>
+        </div>
+        <div class="card">
+          <div class="big-grid-3">
+            <button id="sVolDown" class="big-btn" type="button">− Quieter</button>
+            <span id="sVolLbl" class="big-num">--%</span>
+            <button id="sVolUp" class="big-btn" type="button">+ Louder</button>
+          </div>
+          <button id="sMuteBtn" class="big-btn full" type="button">Mute Sound</button>
+        </div>
+        <div class="big-grid-3">
+          <button class="big-btn" data-media="previous" type="button">◀ Back</button>
+          <button class="big-btn" data-media="play-pause" type="button">⏯ Play / Pause</button>
+          <button class="big-btn" data-media="next" type="button">Next ▶</button>
+        </div>
+        <p class="mono-dim center credit">Spigen Pulse · Developed by Asmit Upadhyay</p>
+      </div>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>

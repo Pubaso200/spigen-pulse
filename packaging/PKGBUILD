@@ -1,0 +1,62 @@
+# Maintainer: Asmit Upadhyay
+pkgname=spigen-pulse
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Native Linux GTK4/Libadwaita companion app for Spigen Audio SA-HP P10 headphones"
+arch=('any')
+license=('MIT')
+depends=(
+    'python'
+    'python-gobject'
+    'python-cairo'
+    'python-dbus'
+    'gtk4'
+    'libadwaita'
+    'bluez'
+    'libpulse'
+)
+optdepends=(
+    'playerctl: MPRIS media controls (Prev / Play-Pause / Next)'
+    'bluez-utils: optional bluetoothctl fallback'
+)
+
+package() {
+    local srcdir="${startdir}/.."
+    install -dm755 "$pkgdir/usr/share/spigen-pulse"
+    install -m644 \
+        "$srcdir/app.py" \
+        "$srcdir/backend.py" \
+        "$srcdir/ble_ctrl.py" \
+        "$srcdir/rcsp.py" \
+        "$srcdir/themes.py" \
+        "$srcdir/deps.py" \
+        "$srcdir/hero.png" \
+        "$srcdir/icon.png" \
+        "$pkgdir/usr/share/spigen-pulse/"
+    install -Dm755 "$srcdir/spigen-pulse" "$pkgdir/usr/bin/spigen-pulse"
+
+    install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/spigen-pulse.desktop" <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Spigen Pulse
+Comment=Companion app for Spigen Audio SA-HP P10 headphones
+Exec=spigen-pulse
+Icon=spigen-pulse
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=headphones;bluetooth;spigen;p10;anc;eq;
+StartupWMClass=dev.ryoku.spigenpulse
+EOF
+
+    python3 - "$srcdir/icon.png" "$pkgdir/usr/share/icons/hicolor" <<'PY'
+import sys, pathlib, gi
+gi.require_version("GdkPixbuf", "2.0")
+from gi.repository import GdkPixbuf
+src, root = sys.argv[1], pathlib.Path(sys.argv[2])
+for sz in (48, 64, 128, 256, 512):
+    out = root / f"{sz}x{sz}" / "apps"
+    out.mkdir(parents=True, exist_ok=True)
+    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(src, sz, sz, True)
+    pb.savev(str(out / "spigen-pulse.png"), "png", [], [])
+PY
+}

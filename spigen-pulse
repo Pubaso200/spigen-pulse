@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Portable launcher for Spigen Pulse (works from repo, ~/.local/share, or /usr/share).
+set -euo pipefail
+
+# Strip AppImage environment overrides that break system GTK4/PyGObject bindings.
+unset LD_LIBRARY_PATH APPIMAGE APPDIR ARGV0 OWD
+
+# Resolve real script directory even when invoked through a symlink.
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+    DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+    SOURCE="$(readlink "$SOURCE")"
+    [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+
+# Locate app.py whether invoked from the source folder or installed bin/.
+if [ -f "$SCRIPT_DIR/app.py" ]; then
+    APP_DIR="$SCRIPT_DIR"
+elif [ -f "$SCRIPT_DIR/../share/spigen-pulse/app.py" ]; then
+    APP_DIR="$(cd "$SCRIPT_DIR/../share/spigen-pulse" && pwd)"
+elif [ -f "${XDG_DATA_HOME:-$HOME/.local/share}/spigen-pulse/app.py" ]; then
+    APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/spigen-pulse"
+elif [ -f "/usr/share/spigen-pulse/app.py" ]; then
+    APP_DIR="/usr/share/spigen-pulse"
+else
+    echo "spigen-pulse: could not locate app.py" >&2
+    exit 1
+fi
+
+# Prefer explicit SPIGEN_PYTHON, then system /usr/bin/python3 (has distro GI bindings),
+# then python3 in PATH.
+if [ -n "${SPIGEN_PYTHON:-}" ] && command -v "$SPIGEN_PYTHON" >/dev/null 2>&1; then
+    PYTHON="$SPIGEN_PYTHON"
+elif [ -x "/usr/bin/python3" ]; then
+    PYTHON="/usr/bin/python3"
+elif command -v python3 >/dev/null 2>&1; then
+    PYTHON="$(command -v python3)"
+else
+    echo "spigen-pulse: python3 not found" >&2
+    exit 1
+fi
+
+exec "$PYTHON" "$APP_DIR/app.py" "$@"

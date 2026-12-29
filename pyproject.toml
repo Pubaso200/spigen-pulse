@@ -1,0 +1,30 @@
+[project]
+name = "spigen-pulse"
+version = "1.0.0"
+description = "Cross-platform Linux & Windows companion app for Spigen Audio SA-HP P10 headphones"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Asmit Upadhyay" }]
+keywords = ["bluetooth", "headphones", "spigen", "sa-hp-p10", "anc", "gtk4", "libadwaita", "pipewire", "windows", "ble"]
+classifiers = [
+    "Environment :: X11 Applications :: GTK",
+    "Environment :: Win32 (MS Windows)",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: Microsoft :: Windows",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio",
+]
+
+[project.optional-dependencies]
+windows = [
+    "bleak>=0.22.0",
+    "pywebview>=5.0",
+    "pycaw>=20240210; sys_platform == 'win32'",
+    "comtypes>=1.4.0; sys_platform == 'win32'",
+]
+dev = [
+    "pytest>=8.0",
+]
