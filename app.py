@@ -823,6 +823,8 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         self._last_info_sig: tuple = ()
         self._vol_timer: int | None = None
         self._eq_timer: int | None = None
+        self._eq_touch_until: float = 0.0
+        self._eq_touch_ms: float = 1.8
         self._copy_timer: int | None = None
         self._poll_source_id: int | None = None
         self._last_anc_group = "off"
@@ -1996,11 +1998,15 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
                 (b.add_css_class if mins == st.sleep_minutes else b.remove_css_class)("sp-chip-on")
                 b.set_sensitive(st.connected)
 
-            self.eq_graph.set_gains(st.eq_gains, instant=legacy)
+            eq_editing = time.monotonic() < self._eq_touch_until
+            self.eq_graph.set_gains(self.ble_state.eq_gains if eq_editing else st.eq_gains, instant=legacy)
             for i in range(10):
                 val = st.eq_gains[i]
-                self._eq_scales[i].set_value(val)
                 self._eq_scales[i].set_sensitive(st.connected)
+                if eq_editing:
+                    continue
+                if abs(self._eq_scales[i].get_value() - val) > 0.01:
+                    self._eq_scales[i].set_value(val)
                 self._eq_val_lbls[i].set_label(_fmt_db(val))
 
             for (kn, act), dd in self._remap_drops.items():
@@ -2216,22 +2222,40 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         if self._eq_timer is not None:
             GLib.source_remove(self._eq_timer)
             self._eq_timer = None
+        self._eq_touch_until = time.monotonic() + self._eq_touch_ms
+        gains = [max(-8.0, min(8.0, float(g))) for g in gains[:10]]
+        if len(gains) != 10:
+            return
+        self.ble_state.eq_gains = list(gains)
+        self.eq_graph.set_gains(gains, instant=bool(self.settings["legacy_mode"]))
+        was_syncing = self._syncing
+        self._syncing = True
+        try:
+            for i, sc in enumerate(self._eq_scales):
+                sc.set_value(gains[i])
+                self._eq_val_lbls[i].set_label(_fmt_db(gains[i]))
+        finally:
+            self._syncing = was_syncing
         if self.ble_state.connected:
             self.ble.set_hw_eq(gains)
 
     def _on_hw_eq_band(self, scale: Gtk.Scale, idx: int) -> None:
-        if self._syncing or not self.ble_state.connected:
+        if self._syncing:
             return
+        self._eq_touch_until = time.monotonic() + self._eq_touch_ms
         val = scale.get_value()
         self._eq_val_lbls[idx].set_label(_fmt_db(val))
         gains = [s.get_value() for s in self._eq_scales]
+        self.ble_state.eq_gains = list(gains)
         self.eq_graph.set_gains(gains, instant=bool(self.settings["legacy_mode"]))
+        if not self.ble_state.connected:
+            return
         if self._eq_timer is not None:
             GLib.source_remove(self._eq_timer)
 
         def commit() -> bool:
             self._eq_timer = None
-            if not self._closed:
+            if not self._closed and self.ble_state.connected:
                 self.ble.set_hw_eq(gains)
             return False
 

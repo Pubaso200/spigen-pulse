@@ -21,6 +21,8 @@
   let lastAncKey = "off";
   let lastAncGroup = "adaptive";
   let eqTimer = null;
+  let eqTouchUntil = 0;
+  const EQ_TOUCH_MS = 1800;
   let volTimer = null;
   let pollHandle = null;
   let activePollMs = 1500;
@@ -108,7 +110,15 @@
       b.textContent = name;
       b.onclick = () => {
         if (eqTimer) { clearTimeout(eqTimer); eqTimer = null; }
-        gains.forEach((g, i) => { eqTarget[i] = g; });
+        eqTouchUntil = performance.now() + EQ_TOUCH_MS;
+        gains.forEach((g, i) => {
+          eqTarget[i] = g;
+          if (state?.settings.legacy_mode) eqDisplay[i] = g;
+          const sc = $(`eqs-${i}`);
+          const vl = $(`eqv-${i}`);
+          if (sc) sc.value = String(g);
+          if (vl) vl.textContent = fmtDb(g);
+        });
         postAction("eq", { gains });
       };
       presetRow.appendChild(b);
@@ -126,10 +136,14 @@
       sc.type = "range";
       sc.min = "-8"; sc.max = "8"; sc.step = "0.5"; sc.value = "0";
       sc.id = `eqs-${idx}`;
+      const markTouched = () => { eqTouchUntil = performance.now() + EQ_TOUCH_MS; };
+      sc.addEventListener("pointerdown", markTouched);
+      sc.addEventListener("touchstart", markTouched, { passive: true });
       sc.oninput = () => {
         const g = parseFloat(sc.value);
         val.textContent = fmtDb(g);
         eqTarget[idx] = g;
+        eqTouchUntil = performance.now() + EQ_TOUCH_MS;
         if (state?.settings.legacy_mode) { eqDisplay[idx] = g; flushLegacyFrame(); }
         const gains = s.meta.eq_labels.map((_, i) => parseFloat($(`eqs-${i}`).value));
         if (eqTimer) clearTimeout(eqTimer);
@@ -272,14 +286,20 @@
     }
 
     // EQ
+    const eqEditing = performance.now() < eqTouchUntil;
     ble.eq_gains.forEach((g, i) => {
+      const sc = $(`eqs-${i}`);
+      if (sc) sc.disabled = !ble.connected;
+      if (eqEditing) return;
       eqTarget[i] = g;
       if (legacy) eqDisplay[i] = g;
-      const sc = $(`eqs-${i}`);
       if (sc && document.activeElement !== sc) {
-        sc.value = String(g);
-        sc.disabled = !ble.connected;
-        $(`eqv-${i}`).textContent = fmtDb(g);
+        if (Math.abs(parseFloat(sc.value) - g) > 0.01) {
+          sc.value = String(g);
+          $(`eqv-${i}`).textContent = fmtDb(g);
+        } else if ($(`eqv-${i}`).textContent !== fmtDb(g)) {
+          $(`eqv-${i}`).textContent = fmtDb(g);
+        }
       }
     });
 
