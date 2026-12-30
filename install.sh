@@ -111,8 +111,11 @@ else
     rm -rf "$APP_DST"
     mkdir -p "$APP_DST"
     cp -f "$SRC_DIR/app.py" "$SRC_DIR/backend.py" "$SRC_DIR/ble_ctrl.py" \
-          "$SRC_DIR/rcsp.py" "$SRC_DIR/themes.py" "$SRC_DIR/deps.py" \
-          "$SRC_DIR/hero.png" "$SRC_DIR/icon.png" "$APP_DST/"
+          "$SRC_DIR/ble_winrt.py" "$SRC_DIR/rcsp.py" "$SRC_DIR/themes.py" \
+          "$SRC_DIR/deps.py" "$SRC_DIR/win_app.py" "$SRC_DIR/win_audio.py" \
+          "$SRC_DIR/hero.png" "$SRC_DIR/icon.png" "$SRC_DIR/icon.ico" "$APP_DST/"
+    mkdir -p "$APP_DST/web_ui"
+    cp -f "$SRC_DIR/web_ui/index.html" "$SRC_DIR/web_ui/style.css" "$SRC_DIR/web_ui/app.js" "$APP_DST/web_ui/"
     install -m 0755 "$SRC_DIR/spigen-pulse" "$BIN_DST/spigen-pulse"
 fi
 
