@@ -314,14 +314,31 @@ class HeadphoneStage(Gtk.DrawingArea):
         ctx.arc(cx, cy, max_r - 6, 0, 2 * math.pi)
         ctx.stroke()
 
-        # Mode-change expanding ripple burst
+        # Mode-change double-wave expanding ripple burst
         if not self.legacy and self._ripple < 1.0:
             e = 1.0 - (1.0 - self._ripple) ** 3
             rr = max_r * (0.42 + 0.58 * e)
             ra = (1.0 - self._ripple) ** 1.6 * 0.65 * self.intensity
-            ctx.set_line_width(2.0 * (1.0 - 0.6 * self._ripple))
+            ctx.set_line_width(2.2 * (1.0 - 0.6 * self._ripple))
             ctx.set_source_rgba(ar, ag, ab, min(0.85, ra))
             ctx.arc(cx, cy, rr, 0, 2 * math.pi)
+            ctx.stroke()
+            if self._ripple > 0.14:
+                r2 = min(1.0, (self._ripple - 0.14) / 0.86)
+                e2 = 1.0 - (1.0 - r2) ** 3
+                rr2 = max_r * (0.36 + 0.54 * e2)
+                ra2 = (1.0 - r2) ** 1.8 * 0.42 * self.intensity
+                ctx.set_line_width(1.4 * (1.0 - 0.5 * r2))
+                ctx.set_source_rgba(ar, ag, ab, min(0.65, ra2))
+                ctx.arc(cx, cy, rr2, 0, 2 * math.pi)
+                ctx.stroke()
+
+        # Subtle breathing outer aura when connected (even with ANC Off)
+        if not self.legacy and self._conn_blend > 0.05 and self._anc_blend < 0.2 and self._trans_blend < 0.2:
+            breath = (math.sin(self._phase * 0.9) + 1.0) * 0.5
+            ctx.set_line_width(1.2)
+            ctx.set_source_rgba(ar, ag, ab, self._conn_blend * (0.06 + 0.12 * breath))
+            ctx.arc(cx, cy, max_r - 3 + breath * 2.5 * self.intensity, 0, 2 * math.pi)
             ctx.stroke()
 
         # ── Noise Cancelling Harmonic Shield Rings ───────────────────────────
@@ -536,6 +553,15 @@ class EqCurveGraph(Gtk.DrawingArea):
         grad.add_color_stop_rgba(1.0, ar, ag, ab, 0.14)
         ctx.set_source(grad)
         ctx.fill()
+
+        # Soft glowing halo under the live EQ curve
+        ctx.set_line_width(6.0)
+        ctx.set_source_rgba(ar, ag, ab, 0.16)
+        ctx.move_to(*pts[0])
+        for i in range(9):
+            mx = (pts[i][0] + pts[i + 1][0]) / 2
+            ctx.curve_to(mx, pts[i][1], mx, pts[i + 1][1], *pts[i + 1])
+        ctx.stroke()
 
         ctx.set_line_width(2.2)
         ctx.set_source_rgba(ar, ag, ab, 0.96)
@@ -1659,8 +1685,17 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         while ch is not None:
             nx = ch.get_next_sibling(); self.codec_flow.remove(ch); ch = nx
         self._codec_btns.clear()
+        usable = [x for x in snap.profiles if x.name != "off"]
+        if not usable:
+            self.codec_flow.append(_lbl(
+                "Connect headphones over Bluetooth to switch codecs (AAC / SBC-XQ / SBC / Handsfree)."
+                if snap.audio_available else "Install pactl (pipewire-pulse / pulseaudio-utils) to switch codecs.",
+                "sp-mono-dim",
+                wrap=True,
+            ))
+            return
         order = ["a2dp-sink", "a2dp-sink-sbc_xq", "a2dp-sink-sbc", "headset-head-unit"]
-        for p in sorted([x for x in snap.profiles if x.name != "off"], key=lambda x: order.index(x.name) if x.name in order else 99):
+        for p in sorted(usable, key=lambda x: order.index(x.name) if x.name in order else 99):
             b = Gtk.Button(); b.add_css_class("sp-codec-btn")
             inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
             inner.append(_lbl(p.title, "", xalign=0.0))

@@ -7,6 +7,8 @@ Developed by Asmit Upadhyay.
 from __future__ import annotations
 
 import ctypes
+import os
+import subprocess
 import sys
 from typing import Any
 
@@ -101,3 +103,23 @@ def media_action(verb: str) -> bool:
         return True
     except Exception:
         return False
+
+
+def open_system_settings(target: str) -> bool:
+    """Open Windows Sound, Bluetooth or classic Sound Control Panel settings."""
+    if sys.platform != "win32":
+        return False
+    uri_map = {
+        "sound": "ms-settings:sound",
+        "bluetooth": "ms-settings:bluetooth",
+    }
+    try:
+        if target in uri_map:
+            os.startfile(uri_map[target])  # type: ignore[attr-defined]
+            return True
+        if target == "control_sound":
+            subprocess.Popen(["control.exe", "mmsys.cpl"])
+            return True
+    except Exception:
+        return False
+    return False

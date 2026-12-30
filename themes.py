@@ -525,6 +525,9 @@ windowcontrols button:hover {{
     background-color: {pill_hover};
     border-color: {theme.border_strong};
 }}
+.sp-ghost-btn:active {{
+    opacity: 0.82;
+}}
 .sp-ghost-btn:disabled {{
     opacity: 0.42;
 }}
@@ -615,6 +618,9 @@ windowcontrols button:hover {{
     color: {theme.fg};
     border-color: {theme.border_strong};
 }}
+.sp-chip:active {{
+    opacity: 0.82;
+}}
 .sp-chip-on {{
     background-color: {pill_active_bg};
     border-color: {theme.accent};
@@ -672,6 +678,9 @@ windowcontrols button:hover {{
     background-color: {pill_hover};
     border-color: {theme.border_strong};
     color: {theme.fg};
+}}
+.sp-codec-btn:active {{
+    opacity: 0.85;
 }}
 .sp-codec-btn-on {{
     background-color: {theme.accent};

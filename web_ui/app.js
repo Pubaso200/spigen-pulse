@@ -25,6 +25,7 @@
   let pollHandle = null;
   let activePollMs = 1500;
   let activeTab = "control";
+  let rafHandle = null;
 
   const heroImg = new Image();
   heroImg.src = "/hero.png";
@@ -126,7 +127,7 @@
         const g = parseFloat(sc.value);
         val.textContent = fmtDb(g);
         eqTarget[idx] = g;
-        if (state?.settings.legacy_mode) eqDisplay[idx] = g;
+        if (state?.settings.legacy_mode) { eqDisplay[idx] = g; flushLegacyFrame(); }
         const gains = s.meta.eq_labels.map((_, i) => parseFloat($(`eqs-${i}`).value));
         if (eqTimer) clearTimeout(eqTimer);
         eqTimer = setTimeout(() => { eqTimer = null; postAction("eq", { gains }); }, 70);
@@ -320,6 +321,7 @@
     $("packetLog").textContent = ble.tx_rx_log.length ? ble.tx_rx_log.join("\n") : "No BLE packets yet.";
 
     if (legacy && ble.battery != null) batDisplay = ble.battery;
+    syncAnimationLoop();
   }
 
   function drawHero(canvasId) {
@@ -348,9 +350,23 @@
 
     if (!legacy && ripple < 1) {
       const e = 1 - Math.pow(1 - ripple, 3);
-      ctx.lineWidth = 4 * (1 - 0.6 * ripple);
+      ctx.lineWidth = 4.2 * (1 - 0.6 * ripple);
       ctx.strokeStyle = `rgba(${ar},${ag},${ab},${Math.min(0.85, Math.pow(1 - ripple, 1.6) * 0.65 * mult)})`;
       ctx.beginPath(); ctx.arc(cx, cy, maxR * (0.42 + 0.58 * e), 0, Math.PI * 2); ctx.stroke();
+      if (ripple > 0.14) {
+        const r2 = Math.min(1, (ripple - 0.14) / 0.86);
+        const e2 = 1 - Math.pow(1 - r2, 3);
+        ctx.lineWidth = 2.6 * (1 - 0.5 * r2);
+        ctx.strokeStyle = `rgba(${ar},${ag},${ab},${Math.min(0.6, Math.pow(1 - r2, 1.8) * 0.42 * mult)})`;
+        ctx.beginPath(); ctx.arc(cx, cy, maxR * (0.36 + 0.54 * e2), 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    if (!legacy && connBlend > 0.05 && ancBlend < 0.2 && transBlend < 0.2) {
+      const breath = (Math.sin(phase * 0.9) + 1) * 0.5;
+      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = `rgba(${ar},${ag},${ab},${connBlend * (0.06 + 0.12 * breath)})`;
+      ctx.beginPath(); ctx.arc(cx, cy, maxR - 6 + breath * 5 * mult, 0, Math.PI * 2); ctx.stroke();
     }
 
     if (ancBlend > 0.01) {
@@ -468,6 +484,15 @@
     grad.addColorStop(1, `rgba(${ar},${ag},${ab},0.14)`);
     ctx.fillStyle = grad; ctx.fill();
 
+    // Soft glowing halo under the live EQ curve
+    ctx.lineWidth = 10; ctx.strokeStyle = `rgba(${ar},${ag},${ab},0.16)`;
+    ctx.beginPath(); ctx.moveTo(...pts[0]);
+    for (let i = 0; i < 9; i++) {
+      const mx = (pts[i][0] + pts[i + 1][0]) / 2;
+      ctx.bezierCurveTo(mx, pts[i][1], mx, pts[i + 1][1], ...pts[i + 1]);
+    }
+    ctx.stroke();
+
     ctx.lineWidth = 4; ctx.strokeStyle = `rgba(${ar},${ag},${ab},0.96)`;
     ctx.beginPath(); ctx.moveTo(...pts[0]);
     for (let i = 0; i < 9; i++) {
@@ -482,15 +507,63 @@
     });
   }
 
-  function frame(now) {
-    requestAnimationFrame(frame);
+  function drawCurrentView() {
     if (!state) return;
-    const legacy = !!state.settings.legacy_mode;
+    if (state.settings.simple_mode) drawHero("simpleHeroCanvas");
+    else {
+      drawHero("heroCanvas");
+      drawBattery();
+      if (activeTab === "eq") drawEq();
+    }
+  }
+
+  function flushLegacyFrame() {
+    if (!state || !state.settings.legacy_mode) return;
+    const ble = state.ble;
+    const tAnc = (ble.connected && !["off", "transparency"].includes(ble.anc_key)) ? 1 : 0;
+    const tTr = (ble.connected && ble.anc_key === "transparency") ? 1 : 0;
+    ancBlend = tAnc; transBlend = tTr; connBlend = ble.connected ? 1 : 0; ripple = 1;
+    for (let i = 0; i < 10; i++) eqDisplay[i] = eqTarget[i];
+    if (ble.battery != null) batDisplay = ble.battery;
+    drawCurrentView();
+    fpsCount = 0; fpsWinStart = performance.now();
+    $("perfLbl").textContent = "Legacy Mode ON · animations off";
+  }
+
+  function scheduleFrame() {
+    if (rafHandle !== null || !state || state.settings.legacy_mode) return;
+    rafHandle = requestAnimationFrame(frame);
+  }
+
+  function syncAnimationLoop() {
+    if (state?.settings.legacy_mode) {
+      if (rafHandle !== null) {
+        cancelAnimationFrame(rafHandle);
+        rafHandle = null;
+      }
+      flushLegacyFrame();
+    } else {
+      if ($("perfLbl").textContent.startsWith("Legacy Mode")) {
+        fpsCount = 0; fpsWinStart = performance.now();
+        $("perfLbl").textContent = "VSync active";
+      }
+      scheduleFrame();
+    }
+  }
+
+  function frame(now) {
+    rafHandle = null;
+    if (!state) return;
+    if (state.settings.legacy_mode) {
+      flushLegacyFrame();
+      return;
+    }
+    rafHandle = requestAnimationFrame(frame);
     if (state.settings.pause_unfocused && !document.hasFocus()) {
       lastFrameMs = 0; nextDrawMs = 0; return;
     }
     const fpsMode = state.settings.fps_mode;
-    if (!legacy && (fpsMode === "60" || fpsMode === "120")) {
+    if (fpsMode === "60" || fpsMode === "120") {
       const period = 1000 / Number(fpsMode);
       if (nextDrawMs === 0 || (now - nextDrawMs) > period * 2) nextDrawMs = now;
       else if (now + 3 < nextDrawMs) return;
@@ -502,34 +575,23 @@
     const tAnc = (state.ble.connected && !["off", "transparency"].includes(state.ble.anc_key)) ? 1 : 0;
     const tTr = (state.ble.connected && state.ble.anc_key === "transparency") ? 1 : 0;
     const tConn = state.ble.connected ? 1 : 0;
-    if (legacy) {
-      ancBlend = tAnc; transBlend = tTr; connBlend = tConn; ripple = 1;
-      for (let i = 0; i < 10; i++) eqDisplay[i] = eqTarget[i];
-      if (state.ble.battery != null) batDisplay = state.ble.battery;
-    } else {
-      ancBlend = lerp(ancBlend, tAnc, dt, 6.5);
-      transBlend = lerp(transBlend, tTr, dt, 6.5);
-      connBlend = lerp(connBlend, tConn, dt, 5.5);
-      const mult = INTENSITY_MULT[state.settings.anim_intensity] || 1;
-      phase = (phase + dt * (0.95 + 0.85 * ancBlend + 0.45 * transBlend) * (0.7 + 0.3 * mult)) % (200 * Math.PI);
-      if (ripple < 1) ripple = Math.min(1, ripple + dt * 1.45);
-      if (state.ble.battery != null) batDisplay = lerp(batDisplay, state.ble.battery, dt, 7);
-      if (state.ble.charging) batPulse = (batPulse + dt * 3) % (Math.PI * 2);
-      for (let i = 0; i < 10; i++) eqDisplay[i] = lerp(eqDisplay[i], eqTarget[i], dt, 13);
-    }
+    ancBlend = lerp(ancBlend, tAnc, dt, 6.5);
+    transBlend = lerp(transBlend, tTr, dt, 6.5);
+    connBlend = lerp(connBlend, tConn, dt, 5.5);
+    const mult = INTENSITY_MULT[state.settings.anim_intensity] || 1;
+    phase = (phase + dt * (0.95 + 0.85 * ancBlend + 0.45 * transBlend) * (0.7 + 0.3 * mult)) % (200 * Math.PI);
+    if (ripple < 1) ripple = Math.min(1, ripple + dt * 1.45);
+    if (state.ble.battery != null) batDisplay = lerp(batDisplay, state.ble.battery, dt, 7);
+    if (state.ble.charging) batPulse = (batPulse + dt * 3) % (Math.PI * 2);
+    for (let i = 0; i < 10; i++) eqDisplay[i] = lerp(eqDisplay[i], eqTarget[i], dt, 13);
 
-    if (state.settings.simple_mode) drawHero("simpleHeroCanvas");
-    else {
-      drawHero("heroCanvas");
-      drawBattery();
-      if (activeTab === "eq") drawEq();
-    }
+    drawCurrentView();
 
     fpsCount++;
     if (now - fpsWinStart >= 850) {
       measuredFps = fpsCount / ((now - fpsWinStart) / 1000);
       fpsCount = 0; fpsWinStart = now;
-      $("perfLbl").textContent = legacy ? "Legacy Mode ON · animations off" : `VSync active · ${Math.round(measuredFps)} FPS`;
+      $("perfLbl").textContent = `VSync active · ${Math.round(measuredFps)} FPS`;
     }
   }
 
@@ -542,7 +604,15 @@
 
   // Wire UI events
   $("simpleToggle").onclick = () => postAction("settings", { updates: { simple_mode: !state?.settings.simple_mode } });
-  $("refreshBtn").onclick = () => postAction("refresh");
+  $("refreshBtn").onclick = () => {
+    if (!state?.settings.legacy_mode) {
+      const btn = $("refreshBtn");
+      btn.classList.remove("spin");
+      void btn.offsetWidth;
+      btn.classList.add("spin");
+    }
+    postAction("refresh");
+  };
   $("readEqBtn").onclick = () => postAction("refresh");
   $("connBtn").onclick = $("sConnBtn").onclick = () => postAction(state?.ble.connected ? "disconnect" : "connect");
   document.querySelectorAll("[data-top]").forEach((b) => {
@@ -583,11 +653,15 @@
   document.querySelectorAll("[data-media]").forEach((b) => {
     b.onclick = () => postAction("media", { verb: b.dataset.media });
   });
+  document.querySelectorAll("[data-open]").forEach((b) => {
+    b.onclick = () => postAction("open_settings", { target: b.dataset.open });
+  });
   document.querySelectorAll(".tab").forEach((t) => {
     t.onclick = () => {
       activeTab = t.dataset.tab;
       document.querySelectorAll(".tab").forEach((x) => x.classList.toggle("tab-on", x === t));
       document.querySelectorAll(".panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${t.dataset.tab}`));
+      if (state?.settings.legacy_mode) flushLegacyFrame();
     };
   });
   [["swLegacy", "legacy_mode"], ["swPause", "pause_unfocused"], ["swFloat", "hero_float"], ["swParticles", "particles"], ["swHarman", "harman_overlay"]].forEach(([id, key]) => {
@@ -622,5 +696,5 @@
 
   poll();
   pollHandle = setInterval(poll, activePollMs);
-  requestAnimationFrame(frame);
+  scheduleFrame();
 })();

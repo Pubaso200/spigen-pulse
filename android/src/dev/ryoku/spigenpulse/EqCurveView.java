@@ -121,9 +121,14 @@ public final class EqCurveView extends View {
         c.drawPath(path, paint);
         paint.setShader(null);
 
-        // Stroke
+        // Soft glowing halo under live EQ curve
         buildCurve(path, display, px, gw, midY, gh, false);
         paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(6f));
+        paint.setColor(ThemePalette.withAlpha(theme.accent, 42));
+        c.drawPath(path, paint);
+
+        // Stroke
         paint.setStrokeWidth(dp(2.2f));
         paint.setColor(ThemePalette.withAlpha(theme.accent, 245));
         c.drawPath(path, paint);

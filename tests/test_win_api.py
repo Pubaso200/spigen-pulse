@@ -8,11 +8,13 @@ import sys
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 
 import rcsp
 import win_app
+import win_audio
 
 
 class TestWinAppBridge(unittest.TestCase):
@@ -83,6 +85,33 @@ class TestWinAppBridge(unittest.TestCase):
 
         c_bad_act, _ = self._post("/api/action", {"action": "nonexistent"}, token=token)
         self.assertEqual(c_bad_act, 400)
+
+    def test_open_settings_action_dispatches(self) -> None:
+        _, raw = self._get("/api/state")
+        token = json.loads(raw.decode("utf-8"))["token"]
+        with mock.patch.object(win_audio, "open_system_settings", return_value=True) as opened:
+            code, res = self._post("/api/action", {"action": "open_settings", "target": "bluetooth"}, token=token)
+        self.assertEqual(code, 200)
+        self.assertTrue(res["ok"])
+        opened.assert_called_once_with("bluetooth")
+
+    def test_open_system_settings_targets(self) -> None:
+        with mock.patch.object(win_audio.sys, "platform", "win32"), \
+                mock.patch.object(win_audio.os, "startfile", create=True) as startfile:
+            self.assertTrue(win_audio.open_system_settings("sound"))
+            startfile.assert_called_once_with("ms-settings:sound")
+        with mock.patch.object(win_audio.sys, "platform", "win32"), \
+                mock.patch.object(win_audio.os, "startfile", create=True) as startfile:
+            self.assertTrue(win_audio.open_system_settings("bluetooth"))
+            startfile.assert_called_once_with("ms-settings:bluetooth")
+        with mock.patch.object(win_audio.sys, "platform", "win32"), \
+                mock.patch.object(win_audio.subprocess, "Popen") as popen:
+            self.assertTrue(win_audio.open_system_settings("control_sound"))
+            popen.assert_called_once_with(["control.exe", "mmsys.cpl"])
+        with mock.patch.object(win_audio.sys, "platform", "win32"):
+            self.assertFalse(win_audio.open_system_settings("unknown"))
+        with mock.patch.object(win_audio.sys, "platform", "linux"):
+            self.assertFalse(win_audio.open_system_settings("sound"))
 
     def test_rejects_foreign_host_header(self) -> None:
         conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=3)

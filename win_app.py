@@ -239,6 +239,8 @@ class PulseBridge:
             win_audio.set_mute(bool(payload.get("muted", False)))
         elif action == "media":
             win_audio.media_action(str(payload.get("verb", "")))
+        elif action == "open_settings":
+            win_audio.open_system_settings(str(payload.get("target", "sound")))
         elif action == "settings":
             updates = payload.get("updates", {})
             if isinstance(updates, dict):

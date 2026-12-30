@@ -148,14 +148,31 @@ public final class HeroStageView extends View {
         paint.setColor(ThemePalette.withAlpha(theme.fg, Math.round((0.10f + 0.06f * connBlend) * 255)));
         c.drawCircle(cx, cy, maxR - dp(6), paint);
 
-        // Mode-switch ripple burst
+        // Mode-switch double-wave ripple burst
         if (!legacy && ripple < 1f) {
             float e = 1f - (float) Math.pow(1f - ripple, 3);
             float rr = maxR * (0.42f + 0.58f * e);
             float ra = (float) Math.pow(1f - ripple, 1.6) * 0.65f;
-            paint.setStrokeWidth(dp(2f * (1f - 0.6f * ripple)));
+            paint.setStrokeWidth(dp(2.2f * (1f - 0.6f * ripple)));
             paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(ra * 255)));
             c.drawCircle(cx, cy, rr, paint);
+            if (ripple > 0.14f) {
+                float r2 = Math.min(1f, (ripple - 0.14f) / 0.86f);
+                float e2 = 1f - (float) Math.pow(1f - r2, 3);
+                float rr2 = maxR * (0.36f + 0.54f * e2);
+                float ra2 = (float) Math.pow(1f - r2, 1.8) * 0.42f;
+                paint.setStrokeWidth(dp(1.4f * (1f - 0.5f * r2)));
+                paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(ra2 * 255)));
+                c.drawCircle(cx, cy, rr2, paint);
+            }
+        }
+
+        // Subtle breathing aura when connected with ANC Off
+        if (!legacy && connBlend > 0.05f && ancBlend < 0.2f && transBlend < 0.2f) {
+            float breath = ((float) Math.sin(phase * 0.9f) + 1f) * 0.5f;
+            paint.setStrokeWidth(dp(1.2f));
+            paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(connBlend * (0.06f + 0.12f * breath) * 255)));
+            c.drawCircle(cx, cy, maxR - dp(3f) + breath * dp(2.4f), paint);
         }
 
         // ANC harmonic shield rings

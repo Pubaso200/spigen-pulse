@@ -5,7 +5,9 @@ import android.app.Activity;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
+import android.provider.Settings;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
@@ -413,6 +415,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         connBtn = makeGhostButton("Connect", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                bounce(v, 0.90f);
                 toggleConnect();
             }
         });
@@ -554,6 +557,7 @@ public final class MainActivity extends Activity implements BleController.Listen
             Button b = makeGhostButton((String) mb[i][0], new View.OnClickListener() {
                 @Override
                 public void onClick(View v) {
+                    bounce(v, 0.90f);
                     sendMediaKey(kc);
                 }
             });
@@ -579,12 +583,35 @@ public final class MainActivity extends Activity implements BleController.Listen
         gamingSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(android.widget.CompoundButton b, boolean checked) {
-                if (!syncing && bleState.connected) ble.setGaming(checked);
+                if (!syncing && bleState.connected) {
+                    bounce(b, 0.88f);
+                    ble.setGaming(checked);
+                }
             }
         });
         gameCard.addView(gamingSwitch);
         addCard(col, gameCard, 12);
 
+        // Audio Format / Codec card (Android manages A2DP AAC/SBC in system Bluetooth settings)
+        LinearLayout codecCard = makeCard();
+        codecCard.setOrientation(LinearLayout.HORIZONTAL);
+        codecCard.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout ci = new LinearLayout(this);
+        ci.setOrientation(LinearLayout.VERTICAL);
+        ci.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        ci.addView(label("Audio Format & Codec", 14, theme.fg, true, false));
+        ci.addView(label("Switch AAC / SBC / HD Audio in Bluetooth", 11.5f, theme.fgMuted, false, false));
+        codecCard.addView(ci);
+        Button codecBtn = makeChipButton("Open", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                openBluetoothSettings();
+            }
+        });
+        codecCard.addView(codecBtn);
+        addCard(col, codecCard, 12);
+
+        animateHomeEntrance(col);
         return col;
     }
 
@@ -978,6 +1005,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         sConnBtn = makeGhostButton("Connect", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
+                bounce(v, 0.90f);
                 toggleConnect();
             }
         });
@@ -1268,6 +1296,33 @@ public final class MainActivity extends Activity implements BleController.Listen
                 .setDuration(280)
                 .setInterpolator(new OvershootInterpolator(2.2f))
                 .start();
+    }
+
+    private void animateHomeEntrance(LinearLayout col) {
+        if (legacyMode || col == null) return;
+        int n = col.getChildCount();
+        for (int i = 0; i < n; i++) {
+            View child = col.getChildAt(i);
+            child.setAlpha(0f);
+            child.setTranslationY(dp(14));
+            child.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setStartDelay(i * 42L)
+                    .setDuration(300)
+                    .setInterpolator(new OvershootInterpolator(1.05f))
+                    .start();
+        }
+    }
+
+    private void openBluetoothSettings() {
+        try {
+            Intent intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+        } catch (Throwable t) {
+            Toast.makeText(this, "Could not open Bluetooth settings", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void applyAncLayoutTransition(LinearLayout card) {
