@@ -37,7 +37,6 @@ import android.widget.Button;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -93,6 +92,7 @@ public final class MainActivity extends Activity implements BleController.Listen
     private String lastHomeStatus = "";
     private String lastCodecStatus = "";
     private boolean lastConnForMotion = false;
+    private SparkOverlay sparkOverlay;
 
     // Home views
     private HeroStageView heroStage;
@@ -103,7 +103,7 @@ public final class MainActivity extends Activity implements BleController.Listen
     private LinearLayout levelRow;
     private TextView ancDesc;
     private Button muteBtn;
-    private SeekBar volSeek;
+    private ElasticSliderView volSeek;
     private TextView volLbl;
     private Switch gamingSwitch;
 
@@ -116,7 +116,7 @@ public final class MainActivity extends Activity implements BleController.Listen
 
     // EQ views
     private EqCurveView eqView;
-    private final SeekBar[] eqSeeks = new SeekBar[10];
+    private final ElasticSliderView[] eqSeeks = new ElasticSliderView[10];
     private final TextView[] eqValLbls = new TextView[10];
 
     // Settings / Diagnostics views
@@ -154,6 +154,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         heroFloat = prefs.getBoolean("hero_float", true);
         showParticles = prefs.getBoolean("particles", true);
         harmanOverlay = prefs.getBoolean("harman_overlay", true);
+        MotionHub.setLegacy(legacyMode);
 
         ble = new BleController(this, this, prefs.getString("ble_mac_hint", ""));
         codecController = new A2dpCodecController(this, this);
@@ -178,6 +179,10 @@ public final class MainActivity extends Activity implements BleController.Listen
     protected void onDestroy() {
         super.onDestroy();
         main.removeCallbacksAndMessages(null);
+        if (sparkOverlay != null) {
+            sparkOverlay.clearAll();
+            sparkOverlay = null;
+        }
         if (ble != null) ble.close();
         if (codecController != null) codecController.close();
     }
@@ -248,6 +253,8 @@ public final class MainActivity extends Activity implements BleController.Listen
 
     private void rebuildUi() {
         theme = ThemePalette.resolve(this, themeKey);
+        MotionHub.setLegacy(legacyMode);
+        if (legacyMode) Springs.get().finishAll();
 
         topAncBtns.clear();
         simpleAncBtns.clear();
@@ -383,6 +390,8 @@ public final class MainActivity extends Activity implements BleController.Listen
         root.addView(simpleShell, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         setContentView(root);
+        sparkOverlay = SparkOverlay.attach(this, theme);
+        if (legacyMode) sparkOverlay.clearAll();
         applySystemBars();
         updateModeVisibility(false);
         switchTab(activeTab, false);
@@ -562,24 +571,23 @@ public final class MainActivity extends Activity implements BleController.Listen
         vh.addView(muteBtn);
         mediaCard.addView(vh);
 
-        volSeek = new SeekBar(this);
-        volSeek.setMax(100);
-        tintSeek(volSeek);
-        volSeek.setPadding(dp(4), dp(12), dp(4), dp(12));
-        volSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+        volSeek = new ElasticSliderView(this, theme, 100);
+        volSeek.setOnChangeListener(new ElasticSliderView.OnChange() {
             @Override
-            public void onProgressChanged(SeekBar sb, int p, boolean fromUser) {
+            public void onProgressChanged(ElasticSliderView slider, int p, boolean fromUser) {
                 if (fromUser && audio != null) {
                     int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
                     audio.setStreamVolume(AudioManager.STREAM_MUSIC, Math.round(p * max / 100f), 0);
-                    volLbl.setText(p + "%");
-                    sVolLbl.setText(p + "%");
+                    volLbl.setText(p == 0 ? "Muted" : p + "%");
+                    sVolLbl.setText(p == 0 ? "MUTED" : p + "%");
                 }
             }
-            @Override public void onStartTrackingTouch(SeekBar sb) {}
-            @Override public void onStopTrackingTouch(SeekBar sb) {}
+            @Override public void onStartTrackingTouch(ElasticSliderView slider) {}
+            @Override public void onStopTrackingTouch(ElasticSliderView slider) {}
         });
-        mediaCard.addView(volSeek);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50));
+        vlp.topMargin = dp(2);
+        mediaCard.addView(volSeek, vlp);
 
         LinearLayout mBtns = new LinearLayout(this);
         mBtns.setOrientation(LinearLayout.HORIZONTAL);
@@ -618,10 +626,12 @@ public final class MainActivity extends Activity implements BleController.Listen
         gameCard.addView(gi);
         gamingSwitch = new Switch(this);
         tintSwitch(gamingSwitch);
+        RubberTouch.install(gamingSwitch, 0.55f, false);
         gamingSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(android.widget.CompoundButton b, boolean checked) {
                 if (!syncing && bleState.connected) {
+                    RubberTouch.stretch(b, checked ? 1.15f : 0.88f, checked ? 0.88f : 1.13f);
                     bounce(b, 0.88f);
                     ble.setGaming(checked);
                 }
@@ -764,6 +774,32 @@ public final class MainActivity extends Activity implements BleController.Listen
         LinearLayout curveCard = makeCard();
         eqView = new EqCurveView(this, theme);
         eqView.setHarman(harmanOverlay);
+        eqView.setEditable(true);
+        eqView.setOnBandEditListener(new EqCurveView.OnBandEdit() {
+            @Override
+            public void onBandEdit(int band, float gainDb, boolean done) {
+                if (syncing || !bleState.connected) return;
+                int prog = Math.max(0, Math.min(32, Math.round(gainDb * 2f) + 16));
+                if (eqSeeks[band] != null) {
+                    eqSeeks[band].setProgress(prog, false);
+                    eqValLbls[band].setText(RcspCodec.fmtDb((prog - 16) * 0.5f));
+                }
+                final float[] gains = new float[10];
+                for (int k = 0; k < 10; k++) {
+                    gains[k] = eqSeeks[k] != null ? (eqSeeks[k].getProgress() - 16) * 0.5f : 0f;
+                }
+                eqView.setGains(gains, legacyMode);
+                cancelPendingEq();
+                pendingEqCommit = new Runnable() {
+                    @Override
+                    public void run() {
+                        pendingEqCommit = null;
+                        ble.setHwEq(gains);
+                    }
+                };
+                main.postDelayed(pendingEqCommit, done ? 0 : 75);
+            }
+        });
         curveCard.addView(eqView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(156)));
         TextView cap = label("10-band onboard DSP · ±8 dB", 11, theme.fgDim, false, false);
         cap.setGravity(Gravity.CENTER);
@@ -803,16 +839,15 @@ public final class MainActivity extends Activity implements BleController.Listen
             br.setPadding(0, dp(8), 0, dp(8));
             TextView fl = label(RcspCodec.HW_EQ_LABELS[i], 12, theme.fgMuted, true, true);
             fl.setWidth(dp(46));
-            SeekBar sk = new SeekBar(this);
-            sk.setMax(32);
-            sk.setProgress(16);
-            tintSeek(sk);
+            ElasticSliderView sk = new ElasticSliderView(this, theme, 32);
+            sk.setProgress(16, false);
+            sk.setCenterMark(true);
             final TextView vl = label("0", 12, theme.fg, true, true);
             vl.setWidth(dp(40));
             vl.setGravity(Gravity.END);
-            sk.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            sk.setOnChangeListener(new ElasticSliderView.OnChange() {
                 @Override
-                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                public void onProgressChanged(ElasticSliderView slider, int progress, boolean fromUser) {
                     if (!fromUser || syncing || !bleState.connected) return;
                     vl.setText(RcspCodec.fmtDb((progress - 16) * 0.5f));
                     final float[] gains = new float[10];
@@ -828,8 +863,8 @@ public final class MainActivity extends Activity implements BleController.Listen
                     };
                     main.postDelayed(pendingEqCommit, 75);
                 }
-                @Override public void onStartTrackingTouch(SeekBar sb) {}
-                @Override public void onStopTrackingTouch(SeekBar sb) {}
+                @Override public void onStartTrackingTouch(ElasticSliderView slider) {}
+                @Override public void onStopTrackingTouch(ElasticSliderView slider) {}
             });
             eqSeeks[i] = sk;
             eqValLbls[i] = vl;
@@ -996,14 +1031,21 @@ public final class MainActivity extends Activity implements BleController.Listen
             public void onCheckedChanged(android.widget.CompoundButton b, boolean checked) {
                 legacyMode = checked;
                 savePrefs();
-                if (legacyMode) freezeMotion(root);
+                MotionHub.setLegacy(legacyMode);
+                if (legacyMode) {
+                    if (sparkOverlay != null) sparkOverlay.clearAll();
+                    freezeMotion(root);
+                }
                 if (navDock != null) navDock.setLegacy(legacyMode);
                 if (ancDock != null) ancDock.setLegacy(legacyMode);
                 if (codecDock != null) codecDock.setLegacy(legacyMode);
                 if (ancCardRef != null) applyAncLayoutTransition(ancCardRef);
                 if (heroStage != null) heroStage.setOptions(legacyMode, heroFloat, showParticles);
                 if (sHeroStage != null) sHeroStage.setOptions(legacyMode, heroFloat, showParticles);
-                if (eqView != null) eqView.setGains(bleState.eqGains, legacyMode);
+                if (eqView != null) {
+                    eqView.setGains(bleState.eqGains, legacyMode);
+                    if (legacyMode) eqView.cancelInteraction();
+                }
                 if (batRing != null) batRing.setBattery(bleState.battery, bleState.charging, legacyMode);
                 lastHeaderStatus = "";
                 lastHomeStatus = "";
@@ -1134,8 +1176,8 @@ public final class MainActivity extends Activity implements BleController.Listen
     // ── Simple Mode (Big, serene, effortless) ────────────────────────────────
 
     private View buildSimpleView() {
-        ScrollView sv = new ScrollView(this);
-        sv.setVerticalScrollBarEnabled(false);
+        RubberScrollView sv = new RubberScrollView(this);
+        sv.setAccent(theme.accent);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(22), dp(12), dp(22), dp(28));
@@ -1254,6 +1296,17 @@ public final class MainActivity extends Activity implements BleController.Listen
             RcspCodec.BleState st = bleState;
             boolean connChanged = st.connected != lastConnForMotion;
             lastConnForMotion = st.connected;
+            if (connChanged && st.connected && !legacyMode && sparkOverlay != null) {
+                final View host = simpleMode ? sHeroStage : heroStage;
+                main.post(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (sparkOverlay != null && host != null) {
+                            sparkOverlay.celebrateFromView(host, 44);
+                        }
+                    }
+                });
+            }
             String headerText;
             String homeText;
             if (st.connected) {
@@ -1327,7 +1380,7 @@ public final class MainActivity extends Activity implements BleController.Listen
                 if (eqSeeks[i] != null) {
                     float g = st.eqGains[i];
                     eqSeeks[i].setEnabled(st.connected);
-                    eqSeeks[i].setProgress(Math.round(g * 2f) + 16);
+                    eqSeeks[i].setProgress(Math.round(g * 2f) + 16, true);
                     eqValLbls[i].setText(RcspCodec.fmtDb(g));
                 }
             }
@@ -1376,7 +1429,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         int max = Math.max(1, audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
         int pct = Math.round(cur * 100f / max);
         boolean muted = cur == 0;
-        if (volSeek != null) volSeek.setProgress(pct);
+        if (volSeek != null) volSeek.setProgress(pct, true);
         if (volLbl != null) volLbl.setText(muted ? "Muted" : pct + "%");
         if (sVolLbl != null) sVolLbl.setText(muted ? "MUTED" : pct + "%");
         if (muteBtn != null) muteBtn.setText(muted ? "Unmute" : "Mute");
@@ -1449,13 +1502,7 @@ public final class MainActivity extends Activity implements BleController.Listen
 
     private void bounce(View v, float minScale) {
         if (legacyMode || v == null) return;
-        v.animate().cancel();
-        v.setScaleX(minScale);
-        v.setScaleY(minScale);
-        v.animate().scaleX(1f).scaleY(1f)
-                .setDuration(280)
-                .setInterpolator(new OvershootInterpolator(2.2f))
-                .start();
+        RubberTouch.bounce(v);
     }
 
     /** Crossfades a status label when its text changes (instant under Legacy Mode). */
@@ -1481,30 +1528,10 @@ public final class MainActivity extends Activity implements BleController.Listen
                 .start();
     }
 
-    /** Tactile press elastic for any button: squishes on touch-down, springs back on release. */
+    /** Tactile rubber-band press for any button: squish, drag-stretch, elastic release. */
     private void installPressElastic(final View v) {
         if (v == null) return;
-        v.setOnTouchListener(new View.OnTouchListener() {
-            @Override
-            public boolean onTouch(View view, MotionEvent ev) {
-                if (legacyMode) return false;
-                switch (ev.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        view.animate().cancel();
-                        view.animate().scaleX(0.945f).scaleY(0.945f).setDuration(110).start();
-                        break;
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        view.animate().cancel();
-                        view.animate().scaleX(1f).scaleY(1f).setDuration(270)
-                                .setInterpolator(new OvershootInterpolator(2.4f)).start();
-                        break;
-                    default:
-                        break;
-                }
-                return false;
-            }
-        });
+        RubberTouch.install(v);
     }
 
     private ViewGroup panelContent(View panel) {
@@ -1558,6 +1585,10 @@ public final class MainActivity extends Activity implements BleController.Listen
     private void freezeMotion(View v) {
         if (v == null) return;
         v.animate().cancel();
+        RubberTouch.cancel(v);
+        if (v instanceof RubberScrollView) ((RubberScrollView) v).snapToRest();
+        if (v instanceof ElasticSliderView) ((ElasticSliderView) v).snapToRest();
+        if (v instanceof ElasticPillDock) ((ElasticPillDock) v).setLegacy(true);
         v.setAlpha(1f);
         v.setTranslationX(0f);
         v.setTranslationY(0f);
@@ -1720,9 +1751,8 @@ public final class MainActivity extends Activity implements BleController.Listen
     }
 
     private View wrapScroll(View child) {
-        ScrollView sv = new ScrollView(this);
-        sv.setVerticalScrollBarEnabled(false);
-        sv.setFillViewport(true);
+        RubberScrollView sv = new RubberScrollView(this);
+        sv.setAccent(theme.accent);
         sv.addView(child, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return sv;
     }
@@ -1732,6 +1762,8 @@ public final class MainActivity extends Activity implements BleController.Listen
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(16), dp(14), dp(16), dp(14));
         c.setBackground(roundRect(theme.block, 20, theme.border, 1));
+        c.setClickable(true);
+        RubberTouch.install(c, 0.30f, true);
         return c;
     }
 
@@ -1748,7 +1780,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         return v;
     }
 
-    private LinearLayout makeSwitchRow(String title, String sub, boolean checked, android.widget.CompoundButton.OnCheckedChangeListener cb) {
+    private LinearLayout makeSwitchRow(String title, String sub, boolean checked, final android.widget.CompoundButton.OnCheckedChangeListener cb) {
         LinearLayout r = new LinearLayout(this);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
@@ -1758,10 +1790,19 @@ public final class MainActivity extends Activity implements BleController.Listen
         info.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         info.addView(label(title, 13.5f, theme.fg, true, false));
         info.addView(label(sub, 11.5f, theme.fgMuted, false, false));
-        Switch sw = new Switch(this);
+        final Switch sw = new Switch(this);
         sw.setChecked(checked);
         tintSwitch(sw);
-        sw.setOnCheckedChangeListener(cb);
+        RubberTouch.install(sw, 0.55f, false);
+        sw.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(android.widget.CompoundButton b, boolean isChecked) {
+                if (!syncing && !MotionHub.isLegacy()) {
+                    RubberTouch.stretch(b, isChecked ? 1.15f : 0.88f, isChecked ? 0.88f : 1.13f);
+                }
+                if (cb != null) cb.onCheckedChanged(b, isChecked);
+            }
+        });
         r.addView(info);
         r.addView(sw);
         return r;
@@ -1847,13 +1888,6 @@ public final class MainActivity extends Activity implements BleController.Listen
         d.setCornerRadius(dp(radiusDp));
         if (strokeDp > 0) d.setStroke(Math.max(1, dp(strokeDp)), stroke);
         return d;
-    }
-
-    private void tintSeek(SeekBar sb) {
-        ColorStateList accentList = ColorStateList.valueOf(theme.accent);
-        sb.setProgressTintList(accentList);
-        sb.setThumbTintList(accentList);
-        sb.setProgressBackgroundTintList(ColorStateList.valueOf(theme.track));
     }
 
     private void tintSwitch(Switch sw) {

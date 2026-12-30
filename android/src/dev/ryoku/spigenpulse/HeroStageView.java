@@ -10,17 +10,24 @@ import android.graphics.Paint;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.view.MotionEvent;
 import android.view.View;
 
 /**
- * GPU-accelerated VSync-driven SA-HP P10 hero stage with reactive ANC halo rings,
- * connection handshake bursts, radar search sweep, orbital motes and ambient arcs.
+ * GPU-accelerated hero stage: spring-loaded headphone photo that pops on
+ * connect, squash-and-stretches on state changes, tilts under your finger,
+ * plus radar search sweep, handshake echoes, orbiting comet, motes and halo.
  * Developed by Asmit Upadhyay.
  */
 public final class HeroStageView extends View {
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final RectF arcRect = new RectF();
     private final RectF imgRect = new RectF();
+    private final float density;
+    private final Springs.Spring connScale;
+    private final Springs.Spring tiltX;
+    private final Springs.Spring tiltY;
+    private final Springs.Spring squash;
     private Bitmap hero;
 
     private ThemePalette theme;
@@ -39,18 +46,40 @@ public final class HeroStageView extends View {
     private float connBurst = 1f;
     private long lastNanos = 0L;
 
+    private RadialGradient bgGlowShader;
+    private int glowAccent = -1;
+    private float glowRadius = -1f;
+
+    private int activePointer = -1;
+
     public HeroStageView(Context ctx, ThemePalette theme) {
         super(ctx);
         this.theme = theme;
+        this.density = ctx.getResources().getDisplayMetrics().density;
         try {
             hero = BitmapFactory.decodeResource(ctx.getResources(), R.drawable.hero);
         } catch (Throwable ignored) {
             hero = null;
         }
+        Springs.OnUpdate inv = new Springs.OnUpdate() {
+            @Override
+            public void onUpdate(Springs.Spring s) {
+                invalidate();
+            }
+        };
+        connScale = new Springs.Spring(Springs.get()).configure(230f, 0.36f).onUpdate(inv);
+        tiltX = new Springs.Spring(Springs.get()).configure(250f, 0.48f).onUpdate(inv);
+        tiltY = new Springs.Spring(Springs.get()).configure(250f, 0.48f).onUpdate(inv);
+        squash = new Springs.Spring(Springs.get()).configure(245f, 0.30f).onUpdate(inv);
+        connScale.set(0.94f);
+        tiltX.set(0f);
+        tiltY.set(0f);
+        squash.set(0f);
     }
 
     public void setTheme(ThemePalette theme) {
         this.theme = theme;
+        glowAccent = -1;
         invalidate();
     }
 
@@ -64,28 +93,98 @@ public final class HeroStageView extends View {
             ancBlend = (connected && !"off".equals(ancKey) && !"transparency".equals(ancKey)) ? 1f : 0f;
             transBlend = (connected && "transparency".equals(ancKey)) ? 1f : 0f;
             connBlend = connected ? 1f : 0f;
+            connScale.snap(connected ? 1f : 0.94f);
+            tiltX.snap(0f);
+            tiltY.snap(0f);
+            squash.snap(0f);
         }
         lastNanos = 0L;
         invalidate();
     }
 
+    /** Extra squash-and-stretch pulse when something changes elsewhere. */
+    public void nudge() {
+        if (legacy || MotionHub.isLegacy()) return;
+        squash.configure(245f, 0.30f);
+        squash.velocity += 9.5f;
+        squash.to(0f);
+    }
+
     public void setState(boolean connected, String ancKey) {
         boolean changed = !ancKey.equals(this.ancKey);
         boolean justConnected = connected && !this.wasConnected;
+        boolean justDisconnected = !connected && this.wasConnected;
         this.connected = connected;
         this.wasConnected = connected;
         this.ancKey = ancKey;
-        if (changed && !legacy) ripple = 0f;
-        if (justConnected && !legacy) connBurst = 0f;
+        if (!legacy) {
+            if (changed) {
+                ripple = 0f;
+                squash.configure(245f, 0.30f);
+                squash.velocity += 7.5f;
+                squash.to(0f);
+            }
+            if (justConnected) {
+                connBurst = 0f;
+                connScale.snap(0.80f);
+                connScale.configure(230f, 0.36f).to(1f);
+                squash.configure(245f, 0.28f);
+                squash.velocity += 6.5f;
+                squash.to(0f);
+            } else if (justDisconnected) {
+                connScale.configure(280f, 0.62f).to(0.92f);
+            }
+        }
         if (legacy) {
             ancBlend = (connected && !"off".equals(ancKey) && !"transparency".equals(ancKey)) ? 1f : 0f;
             transBlend = (connected && "transparency".equals(ancKey)) ? 1f : 0f;
             connBlend = connected ? 1f : 0f;
             ripple = 1f;
             connBurst = 1f;
+            connScale.snap(connected ? 1f : 0.94f);
+            tiltX.snap(0f);
+            tiltY.snap(0f);
+            squash.snap(0f);
         }
         lastNanos = 0L;
         invalidate();
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent ev) {
+        if (legacy || MotionHub.isLegacy()) return false;
+        int action = ev.getActionMasked();
+        switch (action) {
+            case MotionEvent.ACTION_DOWN:
+                activePointer = ev.getPointerId(0);
+                if (SparkOverlay.active != null) {
+                    SparkOverlay.rippleFrom(this, ev.getX(), ev.getY());
+                }
+                return true;
+            case MotionEvent.ACTION_MOVE: {
+                if (activePointer < 0) break;
+                int idx = ev.findPointerIndex(activePointer);
+                if (idx < 0) break;
+                int w = getWidth(), h = getHeight();
+                if (w <= 0 || h <= 0) break;
+                float rawX = (ev.getX(idx) - w / 2f) / (w * 0.34f);
+                float rawY = (ev.getY(idx) - h / 2f) / (h * 0.34f);
+                float nx = Springs.rubber(rawX, 1.25f);
+                float ny = Springs.rubber(rawY, 1.25f);
+                tiltX.configure(260f, 0.52f).to(nx);
+                tiltY.configure(260f, 0.52f).to(ny);
+                break;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                activePointer = -1;
+                tiltX.configure(230f, 0.30f).to(0f);
+                tiltY.configure(230f, 0.30f).to(0f);
+                break;
+            default:
+                break;
+        }
+        return true;
     }
 
     private static float lerp(float cur, float tgt, float dt, float rate) {
@@ -139,24 +238,27 @@ public final class HeroStageView extends View {
         int ag = Color.green(theme.accent);
         int ab = Color.blue(theme.accent);
 
-        // Ambient radial glow (flares briefly on fresh connection)
+        // Ambient radial glow (flares briefly on fresh connection) — cached shader
         float baseGlow = (theme.isLight ? 0.09f : 0.16f) * (0.45f + 0.55f * connBlend);
-        float burstFlare = (!legacy && connBurst < 1f) ? 0.12f * (1f - connBurst) : 0f;
-        float glowA = Math.min(0.55f, baseGlow + 0.14f * ancBlend + 0.09f * transBlend + burstFlare);
+        float burstFlare = (!legacy && connBurst < 1f) ? 0.14f * (1f - connBurst) : 0f;
+        float glowA = Math.min(0.60f, baseGlow + 0.14f * ancBlend + 0.09f * transBlend + burstFlare);
+        if (bgGlowShader == null || glowAccent != theme.accent || Math.abs(glowRadius - maxR) > 0.01f) {
+            glowAccent = theme.accent;
+            glowRadius = maxR;
+            bgGlowShader = new RadialGradient(0f, 0f, Math.max(1f, maxR),
+                    new int[]{Color.argb(255, ar, ag, ab), Color.argb(78, ar, ag, ab), Color.argb(0, ar, ag, ab)},
+                    new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
+        }
+        c.save();
+        c.translate(cx, cy);
         paint.setStyle(Paint.Style.FILL);
         paint.setPathEffect(null);
-        paint.setShader(new RadialGradient(
-                cx, cy, maxR,
-                new int[]{
-                        Color.argb(Math.round(glowA * 255), ar, ag, ab),
-                        Color.argb(Math.round(glowA * 80), ar, ag, ab),
-                        Color.argb(0, ar, ag, ab)
-                },
-                new float[]{0f, 0.55f, 1f},
-                Shader.TileMode.CLAMP
-        ));
-        c.drawCircle(cx, cy, maxR, paint);
+        paint.setShader(bgGlowShader);
+        paint.setAlpha(Math.round(glowA * 255f));
+        c.drawCircle(0f, 0f, maxR, paint);
         paint.setShader(null);
+        paint.setAlpha(255);
+        c.restore();
 
         // Resting hairline ring
         paint.setStyle(Paint.Style.STROKE);
@@ -183,6 +285,15 @@ public final class HeroStageView extends View {
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(scanA * 2.1f * 255)));
             c.drawCircle(hx, hy, dp(3f), paint);
+            // Three waiting dots drifting opposite the sweep
+            for (int i = 0; i < 3; i++) {
+                double da = Math.toRadians(start - 50f - i * 14f - (phase * 14f));
+                float dx = cx + (float) Math.cos(da) * (maxR - dp(9));
+                float dy = cy + (float) Math.sin(da) * (maxR - dp(9));
+                float pulse = 0.5f + 0.5f * (float) Math.sin(phase * 1.6f - i * 1.1f);
+                paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round((0.10f + 0.22f * pulse) * scanA * 3.2f * 255)));
+                c.drawCircle(dx, dy, dp(1.3f + 0.7f * pulse), paint);
+            }
         }
 
         // Slow counter-rotating ambient highlight arc when connected
@@ -229,7 +340,7 @@ public final class HeroStageView extends View {
                 float t2 = (t - 0.16f) / 0.84f;
                 float e2 = 1f - (float) Math.pow(1f - t2, 3);
                 paint.setStrokeWidth(dp(1.6f * (1f - 0.5f * t2)));
-                paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round((float) Math.pow(1f - t2, 1.8) * 0.48f * 255)));
+                paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round((float) Math.pow(1f - t2, 1.8f) * 0.48f * 255)));
                 c.drawCircle(cx, cy, maxR * (0.46f + 0.48f * e2), paint);
             }
         }
@@ -244,9 +355,31 @@ public final class HeroStageView extends View {
             c.drawCircle(cx, cy, maxR - dp(3f) + breath * dp(2.4f), paint);
         }
 
-        // Orbital motes circling the stage while connected
+        // Orbiting comet + motes while connected
         if (!legacy && connected && showParticles && connBlend > 0.1f) {
+            // Comet streak on outer ring
+            float cometDeg = (float) Math.toDegrees(phase * 0.42f);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            for (int t = 0; t < 4; t++) {
+                float tail = dp(26f - t * 5.2f);
+                paint.setStrokeWidth(dp(2.1f - t * 0.35f));
+                paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(connBlend * (0.30f - t * 0.06f) * 255)));
+                arcRect.set(cx - maxR + dp(5), cy - maxR + dp(5), cx + maxR - dp(5), cy + maxR - dp(5));
+                c.drawArc(arcRect, cometDeg - 16f - t * 4.5f, 12f, false, paint);
+            }
+            double ca = Math.toRadians(cometDeg);
+            float cr = maxR - dp(5);
+            float comX = cx + (float) Math.cos(ca) * cr;
+            float comY = cy + (float) Math.sin(ca) * cr;
             paint.setStyle(Paint.Style.FILL);
+            paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(connBlend * 0.18f * 255)));
+            c.drawCircle(comX, comY, dp(6.5f), paint);
+            paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(connBlend * 0.55f * 255)));
+            c.drawCircle(comX, comY, dp(3.2f), paint);
+            paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(connBlend * 0.95f * 255)));
+            c.drawCircle(comX, comY, dp(1.7f), paint);
+
             for (int p = 0; p < 5; p++) {
                 float dir = (p % 2 == 0) ? 1f : -1f;
                 double ang = phase * (0.34f + 0.10f * p) * dir + p * 1.2566f;
@@ -302,29 +435,49 @@ public final class HeroStageView extends View {
             }
         }
 
-        // Transparency ambient pass-through waves
+        // Transparency ambient pass-through waves (manual grab-dashes, no allocation)
         if (transBlend > 0.01f) {
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setPathEffect(new DashPathEffect(new float[]{dp(5), dp(7.5f)}, legacy ? 0f : -phase * dp(12)));
+            paint.setPathEffect(null);
+            float rotDeg = legacy ? 0f : (float) Math.toDegrees(phase * 0.35f);
             for (int i = 0; i < 3; i++) {
                 float r = maxR - dp(18 - i * 8.5f);
-                paint.setStrokeWidth(dp(1.25f));
-                paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(transBlend * (0.42f - i * 0.11f) * 255)));
-                c.drawCircle(cx, cy, r, paint);
+                arcRect.set(cx - r, cy - r, cx + r, cy + r);
+                paint.setStrokeWidth(dp(1.35f));
+                paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(transBlend * (0.46f - i * 0.12f) * 255)));
+                int dashes = 18;
+                for (int d = 0; d < dashes; d++) {
+                    float a0 = rotDeg + (d * 360f / dashes) + i * 7f;
+                    c.drawArc(arcRect, a0, 6.5f, false, paint);
+                }
             }
-            paint.setPathEffect(null);
         }
 
-        // Real SA-HP P10 product photo
+        // Real SA-HP P10 product photo — spring pop, tilt and squash/stretch
         if (hero != null) {
             float sz = Math.min(w, h) * 0.80f;
             float bob = (!legacy && heroFloat && connected) ? (float) Math.sin(phase * 0.72f) * dp(2.4f) : 0f;
-            imgRect.set(cx - sz / 2f, cy - sz / 2f + bob, cx + sz / 2f, cy + sz / 2f + bob);
+            float cs = legacy ? 1f : connScale.value;
+            float sq = legacy ? 0f : squash.value;
+            float tx = legacy ? 0f : tiltX.value;
+            float ty = legacy ? 0f : tiltY.value;
+            float scaleA = cs * (1f + 0.060f * sq);
+            float scaleB = cs * (1f - 0.060f * sq);
+            float rot = tx * 7.5f;
+            float dx = tx * dp(5f);
+            float dy = ty * dp(4.5f) + bob;
+
+            c.save();
+            c.translate(cx + dx, cy + dy);
+            if (Math.abs(rot) > 0.05f) c.rotate(rot);
+            c.scale(scaleA, scaleB);
+            imgRect.set(-sz / 2f, -sz / 2f, sz / 2f, sz / 2f);
             paint.setStyle(Paint.Style.FILL);
             paint.setAlpha(Math.round((0.46f + 0.52f * connBlend) * 255));
             c.drawBitmap(hero, null, imgRect, paint);
             paint.setAlpha(255);
+            c.restore();
         }
 
         if (keepAnimating && isShown()) {
@@ -333,6 +486,6 @@ public final class HeroStageView extends View {
     }
 
     private float dp(float v) {
-        return v * getResources().getDisplayMetrics().density;
+        return v * density;
     }
 }

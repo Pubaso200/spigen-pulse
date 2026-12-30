@@ -1,14 +1,17 @@
 package dev.ryoku.spigenpulse;
 
-import android.animation.ValueAnimator;
 import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Typeface;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.RadialGradient;
+import android.graphics.RectF;
+import android.graphics.Shader;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.OvershootInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -17,8 +20,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Reusable rubber-band sliding pill selector for Bottom Nav & ANC Mode Dock.
- * Pure Android ValueAnimator + OvershootInterpolator (API 24 -> API 37).
+ * Rubber-band pill dock (bottom nav, ANC switcher, codec picker).
+ * The selection thumb is drawn directly on the canvas as a spring-driven blob
+ * that stretches with its own velocity like jelly, with zero layout churn.
  * Developed by Asmit Upadhyay.
  */
 public final class ElasticPillDock extends FrameLayout {
@@ -26,18 +30,25 @@ public final class ElasticPillDock extends FrameLayout {
         void onSelected(String key, Button button);
     }
 
-    private final View thumb;
     private final LinearLayout row;
-    private final List<String> keys = new ArrayList<>();
-    private final List<Button> buttons = new ArrayList<>();
+    private final List<String> keys = new ArrayList<String>();
+    private final List<Button> buttons = new ArrayList<Button>();
     private final int activeFg;
     private final int inactiveFg;
-    private final float tension;
+    private final int thumbColor;
+    private final float density;
+    private final Paint thumbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF thumbRect = new RectF();
+    private final Springs.Spring cxSpring;
+    private final Springs.Spring wSpring;
 
     private String selectedKey = "";
     private boolean legacy = false;
-    private boolean thumbPlaced = false;
-    private ValueAnimator slideAnim;
+    private boolean thumbReady = false;
+    private LinearGradient thumbGrad;
+    private RadialGradient glowGrad;
+    private int gradH = -1;
 
     public ElasticPillDock(
             Context ctx,
@@ -53,12 +64,14 @@ public final class ElasticPillDock extends FrameLayout {
         super(ctx);
         this.activeFg = activeFg;
         this.inactiveFg = inactiveFg;
-        this.tension = tension;
+        this.thumbColor = thumbColor;
+        this.density = ctx.getResources().getDisplayMetrics().density;
 
         int pad = dp(5);
         setPadding(pad, pad, pad, pad);
         setClipChildren(false);
         setClipToPadding(false);
+        setWillNotDraw(false);
 
         GradientDrawable track = new GradientDrawable();
         track.setColor(trackBg);
@@ -68,13 +81,17 @@ public final class ElasticPillDock extends FrameLayout {
         }
         setBackground(track);
 
-        thumb = new View(ctx);
-        GradientDrawable td = new GradientDrawable();
-        td.setColor(thumbColor);
-        td.setCornerRadius(dp(999));
-        thumb.setBackground(td);
-        thumb.setVisibility(INVISIBLE);
-        addView(thumb, new LayoutParams(0, LayoutParams.MATCH_PARENT));
+        Springs.OnUpdate inv = new Springs.OnUpdate() {
+            @Override
+            public void onUpdate(Springs.Spring s) {
+                invalidate();
+            }
+        };
+        float stiff = 420f + Math.max(0.5f, Math.min(2.2f, tension)) * 70f;
+        cxSpring = new Springs.Spring(Springs.get()).configure(stiff, 0.60f).onUpdate(inv);
+        wSpring = new Springs.Spring(Springs.get()).configure(stiff * 0.88f, 0.52f).onUpdate(inv);
+        cxSpring.set(0f);
+        wSpring.set(0f);
 
         row = new LinearLayout(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -87,7 +104,7 @@ public final class ElasticPillDock extends FrameLayout {
         b.setAllCaps(false);
         b.setText(label);
         b.setTextSize(textSp);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         b.setSingleLine(true);
         b.setMinHeight(0);
         b.setMinimumHeight(0);
@@ -96,16 +113,10 @@ public final class ElasticPillDock extends FrameLayout {
         b.setPadding(dp(4), dp(vPadDp), dp(4), dp(vPadDp));
         b.setBackgroundColor(Color.TRANSPARENT);
         b.setTextColor(inactiveFg);
+        RubberTouch.install(b);
         b.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
-                if (!legacy) {
-                    b.animate().cancel();
-                    b.setScaleX(0.93f);
-                    b.setScaleY(0.93f);
-                    b.animate().scaleX(1f).scaleY(1f).setDuration(230)
-                            .setInterpolator(new OvershootInterpolator(2.6f)).start();
-                }
                 if (listener != null) listener.onSelected(key, b);
             }
         });
@@ -118,19 +129,10 @@ public final class ElasticPillDock extends FrameLayout {
     public void setLegacy(boolean legacy) {
         this.legacy = legacy;
         if (legacy) {
-            if (slideAnim != null) {
-                slideAnim.cancel();
-                slideAnim = null;
-            }
-            for (Button b : buttons) {
-                b.animate().cancel();
-                b.setScaleX(1f);
-                b.setScaleY(1f);
-            }
-            if (!selectedKey.isEmpty() && thumbPlaced) {
-                Button b = getButton(selectedKey);
-                if (b != null && b.getWidth() > 0 && row.getHeight() > 0) placeThumb(b, false);
-            }
+            Button b = selectedKey.isEmpty() ? null : getButton(selectedKey);
+            if (b != null && b.getWidth() > 0 && row.getHeight() > 0) snapTo(b);
+        } else if (selectedKey.isEmpty()) {
+            invalidate();
         }
     }
 
@@ -138,7 +140,7 @@ public final class ElasticPillDock extends FrameLayout {
         for (Button b : buttons) b.setEnabled(enabled);
         float target = enabled ? 1f : 0.62f;
         if (Math.abs(getAlpha() - target) > 0.01f) {
-            if (legacy) setAlpha(target);
+            if (legacy || MotionHub.isLegacy()) setAlpha(target);
             else {
                 animate().cancel();
                 animate().alpha(target).setDuration(190).start();
@@ -166,74 +168,40 @@ public final class ElasticPillDock extends FrameLayout {
             post(new Runnable() {
                 @Override
                 public void run() {
-                    placeThumb(targetBtn, false);
+                    if (key.equals(selectedKey)) {
+                        Button b = getButton(key);
+                        if (b != null && b.getWidth() > 0 && row.getHeight() > 0) snapTo(b);
+                    }
                 }
             });
             return;
         }
-        placeThumb(targetBtn, animate && changed && thumbPlaced && !legacy);
+        boolean smooth = animate && changed && thumbReady && !legacy && !MotionHub.isLegacy();
+        moveTo(targetBtn, smooth);
+        if (smooth) {
+            RubberTouch.pop(targetBtn);
+        }
     }
 
-    private void placeThumb(Button target, boolean animate) {
-        if (target.getWidth() <= 0 || row.getHeight() <= 0) return;
-        if (legacy) animate = false;
-        final float targetX = target.getLeft();
-        final float targetW = target.getWidth();
-        final int targetH = row.getHeight();
-
-        LayoutParams lp = (LayoutParams) thumb.getLayoutParams();
-        if (!animate || !thumbPlaced) {
-            if (slideAnim != null) {
-                slideAnim.cancel();
-                slideAnim = null;
-            }
-            lp.width = Math.round(targetW);
-            lp.height = targetH;
-            thumb.setLayoutParams(lp);
-            thumb.setTranslationX(targetX);
-            thumb.setScaleY(1f);
-            thumb.setVisibility(VISIBLE);
-            thumbPlaced = true;
+    private void moveTo(Button target, boolean smooth) {
+        float left = row.getLeft() + target.getLeft();
+        float targetW = target.getWidth();
+        float targetCx = left + targetW / 2f;
+        if (!smooth) {
+            snapTo(target);
             return;
         }
+        cxSpring.to(targetCx);
+        wSpring.to(targetW);
+    }
 
-        if (slideAnim != null) slideAnim.cancel();
-
-        final float startX = thumb.getTranslationX();
-        final float startW = thumb.getWidth() > 0 ? thumb.getWidth() : targetW;
-        lp.height = targetH;
-        thumb.setLayoutParams(lp);
-        thumb.setVisibility(VISIBLE);
-
-        // Elastic overshoot slide + subtle rubber-band vertical squash mid-flight
-        slideAnim = ValueAnimator.ofFloat(0f, 1f);
-        slideAnim.setDuration(420);
-        slideAnim.setInterpolator(new OvershootInterpolator(tension));
-        slideAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-            @Override
-            public void onAnimationUpdate(ValueAnimator anim) {
-                float t = (Float) anim.getAnimatedValue();
-                float curX = startX + (targetX - startX) * t;
-                float curW = startW + (targetW - startW) * t;
-                // Mid-flight stretch/squash effect (peaks around raw fraction 0.5)
-                float raw = anim.getAnimatedFraction();
-                float stretch = (float) Math.sin(raw * Math.PI);
-                float extraW = stretch * dp(8);
-                LayoutParams p = (LayoutParams) thumb.getLayoutParams();
-                p.width = Math.max(dp(24), Math.round(curW + extraW));
-                thumb.setLayoutParams(p);
-                thumb.setTranslationX(curX - extraW * 0.5f);
-                thumb.setScaleY(1f - 0.08f * stretch);
-            }
-        });
-        slideAnim.start();
-
-        // Subtle tactile pop on the destination label
-        target.animate().cancel();
-        target.setScaleX(0.92f);
-        target.setScaleY(0.92f);
-        target.animate().scaleX(1f).scaleY(1f).setDuration(260)
-                .setInterpolator(new OvershootInterpolator(2.0f)).start();
+    private void snapTo(Button target) {
+        float left = row.getLeft() + target.getLeft();
+        float targetW = target.getWidth();
+        cxSpring.snap(left + targetW / 2f);
+        wSpring.snap(targetW);
+        thumbReady = true;
+        invalidate();
     }
 
     @Override
@@ -242,14 +210,76 @@ public final class ElasticPillDock extends FrameLayout {
         if (changed && !selectedKey.isEmpty()) {
             Button b = getButton(selectedKey);
             if (b != null && b.getWidth() > 0 && row.getHeight() > 0) {
-                if (slideAnim == null || !slideAnim.isRunning()) {
-                    placeThumb(b, false);
-                }
+                if (!cxSpring.active && !wSpring.active) snapTo(b);
             }
         }
     }
 
     private int dp(float v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
+        return Math.round(v * density);
+    }
+
+    private void ensureGradients(int h) {
+        if (gradH == h && thumbGrad != null) return;
+        gradH = h;
+        int light = mix(thumbColor, Color.WHITE, 0.20f);
+        int dark = mix(thumbColor, Color.BLACK, 0.14f);
+        thumbGrad = new LinearGradient(0, 0, 0, Math.max(1, h),
+                new int[]{light, thumbColor, dark},
+                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP);
+        float gr = Math.max(1f, h * 1.15f);
+        glowGrad = new RadialGradient(0, 0, gr,
+                new int[]{
+                        ThemePalette.withAlpha(thumbColor, 120),
+                        ThemePalette.withAlpha(thumbColor, 34),
+                        ThemePalette.withAlpha(thumbColor, 0)
+                }, new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP);
+    }
+
+    @Override
+    protected void dispatchDraw(Canvas canvas) {
+        if (thumbReady && row.getHeight() > 0 && wSpring.value > 0.5f) {
+            float h = row.getHeight();
+            float cx = cxSpring.value;
+            float cy = row.getTop() + h / 2f;
+            float w = Math.max(4f, wSpring.value);
+            boolean legacyNow = legacy || MotionHub.isLegacy();
+            float stretch = 0f;
+            if (!legacyNow) {
+                float vNorm = (Math.abs(cxSpring.velocity) + Math.abs(wSpring.velocity) * 0.6f) / density;
+                stretch = Math.min(0.20f, vNorm * 0.00016f);
+            }
+            float drawW = w * (1f + stretch);
+            float drawH = h * (1f - 0.14f * stretch);
+            ensureGradients(Math.max(1, Math.round(h)));
+
+            // Soft halo while the blob is in motion
+            if (!legacyNow && stretch > 0.005f && glowGrad != null) {
+                canvas.save();
+                canvas.translate(cx, cy);
+                glowPaint.setShader(glowGrad);
+                glowPaint.setAlpha(Math.min(255, Math.round(stretch * 4.4f * 255f)));
+                canvas.drawCircle(0f, 0f, Math.max(1f, h * 1.15f), glowPaint);
+                glowPaint.setShader(null);
+                glowPaint.setAlpha(255);
+                canvas.restore();
+            }
+
+            float r = drawH / 2f;
+            thumbRect.set(cx - drawW / 2f, cy - drawH / 2f, cx + drawW / 2f, cy + drawH / 2f);
+            thumbPaint.setShader(thumbGrad);
+            canvas.drawRoundRect(thumbRect, r, r, thumbPaint);
+            thumbPaint.setShader(null);
+        }
+        super.dispatchDraw(canvas);
+    }
+
+    private static int mix(int a, int b, float t) {
+        int ar = Color.red(a), ag = Color.green(a), ab = Color.blue(a);
+        int br = Color.red(b), bg = Color.green(b), bb = Color.blue(b);
+        return Color.rgb(
+                Math.round(ar + (br - ar) * t),
+                Math.round(ag + (bg - ag) * t),
+                Math.round(ab + (bb - ab) * t));
     }
 }
