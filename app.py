@@ -232,6 +232,16 @@ class HeadphoneStage(Gtk.DrawingArea):
         self.theme = theme
         self.queue_draw()
 
+    def set_stage_size(self, size: int) -> None:
+        if size == self._size:
+            return
+        self._size = size
+        self.set_content_width(size)
+        self.set_content_height(size)
+        self._hero = _load_hero_surface(int(size * 0.85))
+        self.queue_resize()
+        self.queue_draw()
+
     def set_options(self, legacy: bool, intensity_key: str, hero_float: bool, particles: bool) -> None:
         self.legacy = legacy
         self.intensity = INTENSITY_MULT.get(intensity_key, 1.0)
@@ -848,6 +858,11 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         self._eq_scales: list[Gtk.Scale] = []
         self._eq_val_lbls: list[Gtk.Label] = []
         self._remap_drops: dict[tuple[int, int], Gtk.DropDown] = {}
+        self._pro_wide: bool | None = None
+        self._hero_wide_structure: bool | None = None
+        self._scene_wide: bool | None = None
+        self._simple_wide: bool | None = None
+        self._wide_threshold = 1040
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         root.add_css_class("sp-ground")
@@ -905,8 +920,167 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
             surf = self.get_surface()
             if surf:
                 surf.connect("enter-monitor", lambda _s, mon: self._set_monitor_hz(mon))
+                surf.connect("notify::width", self._on_surface_resized)
+                surf.connect("notify::height", self._on_surface_resized)
+                self._on_surface_resized(surf)
         except Exception:
             pass
+
+    def _on_surface_resized(self, surf, *_args) -> None:
+        try:
+            w = int(surf.get_width())
+            h = int(surf.get_height())
+        except Exception:
+            return
+        if w <= 1 or h <= 1:
+            return
+        wide = w >= self._wide_threshold
+        self._apply_pro_layout(wide, w, h)
+        self._apply_simple_layout(wide)
+
+    def _set_margins(self, w: Gtk.Widget, top: int, bottom: int, start: int, end: int) -> None:
+        w.set_margin_top(top)
+        w.set_margin_bottom(bottom)
+        w.set_margin_start(start)
+        w.set_margin_end(end)
+
+    def _set_hero_structure(self, wide: bool) -> None:
+        if self._hero_wide_structure == wide:
+            return
+        self._hero_wide_structure = wide
+        for w in (self.hero_left, self.stage_box, self.hero_right):
+            parent = w.get_parent()
+            if isinstance(parent, Gtk.CenterBox):
+                if parent.get_start_widget() is w:
+                    parent.set_start_widget(None)
+                elif parent.get_center_widget() is w:
+                    parent.set_center_widget(None)
+                elif parent.get_end_widget() is w:
+                    parent.set_end_widget(None)
+            elif isinstance(parent, Gtk.Box):
+                parent.remove(w)
+        while (child := self.hero_panel.get_first_child()) is not None:
+            self.hero_panel.remove(child)
+        if wide:
+            self.hero_left.set_hexpand(True)
+            self.stage_box.set_vexpand(True)
+            self.stage_box.set_valign(Gtk.Align.CENTER)
+            self.wide_header.append(self.hero_left)
+            self.wide_header.append(self.hero_right)
+            self.hero_panel.append(self.wide_header)
+            self.hero_panel.append(self.stage_box)
+            self.hero_panel.append(self.anc_wrap)
+        else:
+            self.hero_left.set_hexpand(False)
+            self.stage_box.set_vexpand(False)
+            self.stage_box.set_valign(Gtk.Align.CENTER)
+            self.hero_centerbox.set_start_widget(self.hero_left)
+            self.hero_centerbox.set_center_widget(self.stage_box)
+            self.hero_centerbox.set_end_widget(self.hero_right)
+            self.hero_panel.append(self.hero_centerbox)
+            self.hero_panel.append(self.anc_wrap)
+        self.hero_panel.queue_resize()
+
+    def _build_scene_layout(self, wide: bool) -> None:
+        if self._scene_wide == wide:
+            return
+        self._scene_wide = wide
+        for b in self.scene_buttons:
+            parent = b.get_parent()
+            if parent is not None:
+                parent.remove(b)
+        while (child := self.scene_slot.get_first_child()) is not None:
+            self.scene_slot.remove(child)
+        if wide:
+            for b in self.scene_buttons[:3]:
+                self.scene_dual_top.append(b)
+            for b in self.scene_buttons[3:]:
+                self.scene_dual_bottom.append(b)
+            self.scene_slot.append(self.scene_dual)
+        else:
+            for b in self.scene_buttons:
+                self.scene_single.append(b)
+            self.scene_slot.append(self.scene_single)
+
+    def _apply_pro_layout(self, wide: bool, w: int, h: int) -> None:
+        if not hasattr(self, "pro_root"):
+            return
+        self._set_hero_structure(wide)
+        self._build_scene_layout(wide)
+        if wide:
+            hero_w = int(max(340, min(520, round(w * 0.32))))
+            stage_size = int(max(200, min(350, round(h * 0.36), hero_w - 36)))
+            self.pro_root.set_orientation(Gtk.Orientation.HORIZONTAL)
+            self.pro_root.set_spacing(14)
+            self.pro_root.add_css_class("sp-pro-wide")
+            self.hero_panel.add_css_class("sp-hero-card")
+            self.hero_panel.set_size_request(hero_w, -1)
+            self.hero_panel.set_vexpand(True)
+            self._set_margins(self.hero_panel, 12, 16, 16, 0)
+            self.surface_panel.add_css_class("sp-surface-pane")
+            self._set_margins(self.surface_panel, 12, 16, 0, 16)
+            self.stage.set_stage_size(stage_size)
+        else:
+            self.pro_root.set_orientation(Gtk.Orientation.VERTICAL)
+            self.pro_root.set_spacing(0)
+            self.pro_root.remove_css_class("sp-pro-wide")
+            self.hero_panel.remove_css_class("sp-hero-card")
+            self.hero_panel.set_size_request(-1, -1)
+            self.hero_panel.set_vexpand(False)
+            self._set_margins(self.hero_panel, 2, 10, 22, 22)
+            self.surface_panel.remove_css_class("sp-surface-pane")
+            self._set_margins(self.surface_panel, 0, 0, 0, 0)
+            self.stage.set_stage_size(192)
+        self._pro_wide = wide
+
+    def _apply_simple_layout(self, wide: bool) -> None:
+        if not hasattr(self, "simple_root") or self._simple_wide == wide:
+            return
+        self._simple_wide = wide
+        for child in self._simple_children:
+            if child.get_parent() is self.simple_root:
+                self.simple_root.remove(child)
+        if wide:
+            self.simple_root.add_css_class("sp-simple-wide")
+            self._set_margins(self.simple_root, 16, 16, 18, 18)
+            self.simple_hero.add_css_class("sp-simple-hero-card")
+            self.simple_hero.set_orientation(Gtk.Orientation.VERTICAL)
+            self.simple_hero.set_spacing(20)
+            self.simple_hero.set_halign(Gtk.Align.FILL)
+            self.simple_hero.set_valign(Gtk.Align.CENTER)
+            self.simple_hero.set_size_request(340, -1)
+            self.simple_hero.set_hexpand(True)
+            self.simple_info.set_halign(Gtk.Align.CENTER)
+            self.s_title.set_xalign(0.5)
+            self.s_sub.set_xalign(0.5)
+            self.s_conn_btn.set_halign(Gtk.Align.CENTER)
+            for c in (self.simple_anc_row, self.s_output_btn, self.s_volume_card, self.simple_media_row):
+                c.set_hexpand(True)
+            self.s_stage.set_stage_size(190)
+            self.simple_root.attach(self.simple_hero, 0, 0, 1, 4)
+            self.simple_root.attach(self.simple_anc_row, 1, 0, 1, 1)
+            self.simple_root.attach(self.s_output_btn, 1, 1, 1, 1)
+            self.simple_root.attach(self.s_volume_card, 1, 2, 1, 1)
+            self.simple_root.attach(self.simple_media_row, 1, 3, 1, 1)
+        else:
+            self.simple_root.remove_css_class("sp-simple-wide")
+            self._set_margins(self.simple_root, 12, 18, 28, 28)
+            self.simple_hero.remove_css_class("sp-simple-hero-card")
+            self.simple_hero.set_orientation(Gtk.Orientation.HORIZONTAL)
+            self.simple_hero.set_spacing(18)
+            self.simple_hero.set_halign(Gtk.Align.CENTER)
+            self.simple_hero.set_valign(Gtk.Align.CENTER)
+            self.simple_hero.set_size_request(-1, -1)
+            self.simple_hero.set_hexpand(False)
+            self.simple_info.set_halign(Gtk.Align.FILL)
+            self.s_title.set_xalign(0.0)
+            self.s_sub.set_xalign(0.0)
+            self.s_conn_btn.set_halign(Gtk.Align.START)
+            for c in (self.simple_anc_row, self.s_output_btn, self.s_volume_card, self.simple_media_row):
+                c.set_hexpand(False)
+            self.s_stage.set_stage_size(152)
+            for idx, c in enumerate(self._simple_children):
+                self.simple_root.attach(c, 0, idx, 1, 1)
 
     def _set_monitor_hz(self, mon: Gdk.Monitor | None) -> None:
         if mon and mon.get_refresh_rate() > 0:
@@ -1105,55 +1279,63 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
     # ── Pro View ─────────────────────────────────────────────────────────────
 
     def _build_pro_view(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        self.pro_root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
 
-        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        hero.set_margin_top(2)
-        hero.set_margin_bottom(10)
-        hero.set_margin_start(22)
-        hero.set_margin_end(22)
+        self.hero_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        self.hero_panel.set_margin_top(2)
+        self.hero_panel.set_margin_bottom(10)
+        self.hero_panel.set_margin_start(22)
+        self.hero_panel.set_margin_end(22)
 
-        stage_row = Gtk.CenterBox()
-        stage_row.set_valign(Gtk.Align.CENTER)
-
-        left_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
-        left_col.set_valign(Gtk.Align.CENTER)
-        left_col.append(_lbl("ACTIVE NOISE CONTROL", "sp-eyebrow"))
+        # Hero identity + metadata cluster (left in narrow, header-left in wide)
+        self.hero_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        self.hero_left.set_valign(Gtk.Align.CENTER)
+        self.hero_left.append(_lbl("ACTIVE NOISE CONTROL", "sp-eyebrow"))
         self.hero_name = _lbl("SA-HP P10", "sp-display")
-        left_col.append(self.hero_name)
+        self.hero_left.append(self.hero_name)
         pills = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.a2dp_pill = _lbl("A2DP", "sp-status-dot")
         self.ble_pill = _lbl("BLE", "sp-status-dot")
         pills.append(self.a2dp_pill)
         pills.append(self.ble_pill)
-        left_col.append(pills)
+        self.hero_left.append(pills)
         self.hero_meta = _lbl("Searching for Bluetooth…", "sp-mono-dim")
         self.hero_meta.set_ellipsize(Pango.EllipsizeMode.END)
         self.hero_meta.set_max_width_chars(34)
-        left_col.append(self.hero_meta)
-        stage_row.set_start_widget(left_col)
+        self.hero_left.append(self.hero_meta)
 
-        self.stage = HeadphoneStage(192, self.theme)
-        stage_row.set_center_widget(self.stage)
-
-        right_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
-        right_col.set_halign(Gtk.Align.END)
-        right_col.set_valign(Gtk.Align.CENTER)
+        # Battery + connection cluster
+        self.hero_right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        self.hero_right.set_halign(Gtk.Align.END)
+        self.hero_right.set_valign(Gtk.Align.CENTER)
         self.bat_ring = BatteryRing(56, self.theme)
         self.bat_ring.set_halign(Gtk.Align.END)
-        right_col.append(self.bat_ring)
+        self.hero_right.append(self.bat_ring)
         self.conn_btn = Gtk.Button(label="Connect")
         self.conn_btn.add_css_class("sp-solid-btn")
         self.conn_btn.set_halign(Gtk.Align.END)
         self.conn_btn.connect("clicked", self._on_toggle_connect)
-        right_col.append(self.conn_btn)
+        self.hero_right.append(self.conn_btn)
         self.ble_hint_lbl = _lbl("", "sp-mono-dim", xalign=1.0)
-        right_col.append(self.ble_hint_lbl)
-        stage_row.set_end_widget(right_col)
-        hero.append(stage_row)
+        self.ble_hint_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self.ble_hint_lbl.set_max_width_chars(18)
+        self.hero_right.append(self.ble_hint_lbl)
+
+        self.stage = HeadphoneStage(192, self.theme)
+        self.stage_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.stage_box.set_halign(Gtk.Align.CENTER)
+        self.stage_box.set_valign(Gtk.Align.CENTER)
+        self.stage_box.append(self.stage)
+
+        self.hero_centerbox = Gtk.CenterBox()
+        self.hero_centerbox.set_valign(Gtk.Align.CENTER)
+        self.wide_header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        self.wide_header.set_valign(Gtk.Align.CENTER)
+        self._hero_wide_structure = None
 
         anc_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
-        anc_wrap.set_halign(Gtk.Align.CENTER)
+        anc_wrap.set_halign(Gtk.Align.FILL)
+        self.anc_wrap = anc_wrap
 
         dock = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         dock.add_css_class("sp-anc-dock")
@@ -1166,15 +1348,29 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
             dock.append(b)
         anc_wrap.append(dock)
 
-        self.scene_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self.scene_row.set_halign(Gtk.Align.CENTER)
+        # Scene chips: one row when narrow, 3+2 compact stack in the side hero card
+        self.scene_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.scene_slot.set_halign(Gtk.Align.CENTER)
+        self.scene_single = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.scene_single.set_halign(Gtk.Align.CENTER)
+        self.scene_dual = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.scene_dual.set_halign(Gtk.Align.CENTER)
+        self.scene_dual_top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.scene_dual_top.set_halign(Gtk.Align.CENTER)
+        self.scene_dual_bottom = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.scene_dual_bottom.set_halign(Gtk.Align.CENTER)
+        self.scene_dual.append(self.scene_dual_top)
+        self.scene_dual.append(self.scene_dual_bottom)
+        self.scene_buttons: list[Gtk.Button] = []
+        self._scene_wide = None
         for key in ("adaptive", "deep", "commuting", "indoor", "anti_wind"):
             b = Gtk.Button(label=ble_ctrl.ANC_BY_KEY[key].title)
             b.add_css_class("sp-chip")
             b.connect("clicked", lambda *_, mk=key: self.ble.set_anc(mk))
             self._scene_btns[key] = b
-            self.scene_row.append(b)
-        anc_wrap.append(self.scene_row)
+            self.scene_buttons.append(b)
+        self._build_scene_layout(False)
+        anc_wrap.append(self.scene_slot)
 
         self.level_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.level_row.set_halign(Gtk.Align.CENTER)
@@ -1187,15 +1383,19 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
             self.level_row.append(b)
         anc_wrap.append(self.level_row)
 
-        self.anc_desc_lbl = _lbl("Connecting to SA-HP P10 hardware controls…", "sp-sub", xalign=0.5)
+        self.anc_desc_lbl = _lbl("Connecting to SA-HP P10 hardware controls…", "sp-sub", xalign=0.5, wrap=True)
+        self.anc_desc_lbl.set_justify(Gtk.Justification.CENTER)
+        self.anc_desc_lbl.set_max_width_chars(42)
         anc_wrap.append(self.anc_desc_lbl)
-        hero.append(anc_wrap)
-        box.append(hero)
 
-        surface = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11)
-        surface.add_css_class("sp-surface")
-        surface.set_vexpand(True)
-        box.append(surface)
+        self._set_hero_structure(False)
+        self.pro_root.append(self.hero_panel)
+
+        self.surface_panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=11)
+        self.surface_panel.add_css_class("sp-surface")
+        self.surface_panel.set_vexpand(True)
+        self.surface_panel.set_hexpand(True)
+        self.pro_root.append(self.surface_panel)
 
         tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         tab_bar.add_css_class("sp-tab-bar")
@@ -1211,7 +1411,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
             b.connect("clicked", self._switch_tab, key)
             self._tab_btns[key] = b
             tab_bar.append(b)
-        surface.append(tab_bar)
+        self.surface_panel.append(tab_bar)
 
         self.pro_stack = Gtk.Stack()
         self.pro_stack.set_vexpand(True)
@@ -1225,10 +1425,10 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         self.pro_stack.add_named(self._build_buttons_tab(), "buttons")
         self.pro_stack.add_named(self._build_settings_tab(), "settings")
         self.pro_stack.add_named(self._build_system_tab(), "system")
-        surface.append(self.pro_stack)
+        self.surface_panel.append(self.pro_stack)
 
         self._switch_tab(None, "control")
-        return box
+        return self.pro_root
 
     def _build_control_tab(self) -> Gtk.Widget:
         scroll = Gtk.ScrolledWindow()
@@ -1572,61 +1772,85 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
     # ── Simple Mode ──────────────────────────────────────────────────────────
 
     def _build_simple_view(self) -> Gtk.Widget:
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        box.set_margin_top(12); box.set_margin_bottom(18)
-        box.set_margin_start(28); box.set_margin_end(28)
-        box.set_valign(Gtk.Align.CENTER)
+        self._simple_wide = None
+        self.simple_root = Gtk.Grid()
+        self.simple_root.set_row_spacing(14)
+        self.simple_root.set_column_spacing(14)
+        self.simple_root.set_halign(Gtk.Align.FILL)
+        self.simple_root.set_valign(Gtk.Align.CENTER)
+        self.simple_root.set_vexpand(True)
+        self._set_margins(self.simple_root, 12, 18, 28, 28)
 
-        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
-        hero.set_halign(Gtk.Align.CENTER)
+        self.simple_hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        self.simple_hero.set_halign(Gtk.Align.CENTER)
         self.s_stage = HeadphoneStage(152, self.theme)
-        hero.append(self.s_stage)
-        sinfo = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        sinfo.set_valign(Gtk.Align.CENTER)
+        self.s_stage.set_halign(Gtk.Align.CENTER)
+        self.s_stage.set_valign(Gtk.Align.CENTER)
+        self.simple_hero.append(self.s_stage)
+        self.simple_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.simple_info.set_valign(Gtk.Align.CENTER)
         self.s_title = _lbl("Headphones Ready", "sp-display")
         self.s_sub = _lbl("Battery: --", "sp-sub")
         self.s_conn_btn = Gtk.Button(label="Disconnect")
         self.s_conn_btn.add_css_class("sp-ghost-btn")
         self.s_conn_btn.set_halign(Gtk.Align.START)
         self.s_conn_btn.connect("clicked", self._on_toggle_connect)
-        sinfo.append(self.s_title); sinfo.append(self.s_sub); sinfo.append(self.s_conn_btn)
-        hero.append(sinfo)
-        box.append(hero)
+        self.simple_info.append(self.s_title)
+        self.simple_info.append(self.s_sub)
+        self.simple_info.append(self.s_conn_btn)
+        self.simple_hero.append(self.simple_info)
 
-        ar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10); ar.set_homogeneous(True)
+        self.simple_anc_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.simple_anc_row.set_homogeneous(True)
         for key, label in [("anc", "Block Noise"), ("transparency", "Hear Around"), ("off", "Normal")]:
-            b = Gtk.Button(label=label); b.add_css_class("sp-big-btn")
+            b = Gtk.Button(label=label)
+            b.add_css_class("sp-big-btn")
             b.connect("clicked", self._on_top_anc, key)
             self._simple_anc_btns[key] = b
-            ar.append(b)
-        box.append(ar)
+            self.simple_anc_row.append(b)
 
         self.s_output_btn = Gtk.Button(label="Use Headphones for Sound")
         self.s_output_btn.add_css_class("sp-big-btn")
         self.s_output_btn.connect("clicked", self._on_set_default)
-        box.append(self.s_output_btn)
 
-        vc = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10); vc.add_css_class("sp-row-block")
-        vr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12); vr.set_homogeneous(True)
+        self.s_volume_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.s_volume_card.add_css_class("sp-row-block")
+        vr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        vr.set_homogeneous(True)
         bd = Gtk.Button(label="−  Quieter"); bd.add_css_class("sp-big-btn")
         bd.connect("clicked", lambda *_: self._nudge_vol(-10))
         self.s_vol_lbl = _lbl("--%", "sp-big-num", xalign=0.5)
         bu = Gtk.Button(label="+  Louder"); bu.add_css_class("sp-big-btn")
         bu.connect("clicked", lambda *_: self._nudge_vol(10))
         vr.append(bd); vr.append(self.s_vol_lbl); vr.append(bu)
-        vc.append(vr)
+        self.s_volume_card.append(vr)
         self.s_mute_btn = Gtk.Button(label="Mute Sound"); self.s_mute_btn.add_css_class("sp-big-btn")
         self.s_mute_btn.connect("clicked", self._on_toggle_mute)
-        vc.append(self.s_mute_btn)
-        box.append(vc)
+        self.s_volume_card.append(self.s_mute_btn)
 
-        pc = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10); pc.set_homogeneous(True)
+        self.simple_media_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.simple_media_row.set_homogeneous(True)
         for text, verb in [("◀  Back", "previous"), ("⏯  Play / Pause", "play-pause"), ("Next  ▶", "next")]:
             b = Gtk.Button(label=text); b.add_css_class("sp-big-btn")
             b.connect("clicked", lambda *_, v=verb: self._bg(lambda: backend.media_action(v)))
-            pc.append(b)
-        box.append(pc)
-        return box
+            self.simple_media_row.append(b)
+
+        self._simple_children = [
+            self.simple_hero,
+            self.simple_anc_row,
+            self.s_output_btn,
+            self.s_volume_card,
+            self.simple_media_row,
+        ]
+        for idx, c in enumerate(self._simple_children):
+            self.simple_root.attach(c, 0, idx, 1, 1)
+
+        self.simple_clamp = Adw.Clamp()
+        self.simple_clamp.set_maximum_size(1120)
+        self.simple_clamp.set_tightening_threshold(760)
+        self.simple_clamp.set_vexpand(True)
+        self.simple_clamp.set_child(self.simple_root)
+        return self.simple_clamp
 
     # ── Settings Handlers ────────────────────────────────────────────────────
 
@@ -1703,6 +1927,12 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         self.simple_mode = btn.get_active()
         self.view_stack.set_visible_child_name("simple" if self.simple_mode else "pro")
         self.settings["simple_mode"] = self.simple_mode
+        try:
+            surf = self.get_surface()
+            if surf:
+                self._apply_simple_layout(int(surf.get_width()) >= self._wide_threshold)
+        except Exception:
+            pass
         backend.save_settings(self.settings)
 
     def _switch_tab(self, _btn, key: str) -> None:

@@ -409,6 +409,7 @@ def build_css(theme: Theme, legacy: bool = False) -> str:
     pill_active_fg = theme.accent
     hover_subtle = "rgba(0,0,0,0.05)" if theme.is_light else "rgba(255,255,255,0.06)"
     accent_glow = f"rgba({int(theme.accent_rgb[0]*255)}, {int(theme.accent_rgb[1]*255)}, {int(theme.accent_rgb[2]*255)}, {'0' if legacy else '0.24'})"
+    accent_wash = f"rgba({int(theme.accent_rgb[0]*255)}, {int(theme.accent_rgb[1]*255)}, {int(theme.accent_rgb[2]*255)}, 0.075)"
 
     if theme.frosted:
         win_bg = "rgba(12, 16, 24, 0.86)" if legacy else "rgba(12, 16, 24, 0.56)"
@@ -837,5 +838,54 @@ dropdown button:active {{
     font-family: "Maple Mono NF", "JetBrains Mono", "Adwaita Mono", "Fira Code", "Noto Sans Mono", "DejaVu Sans Mono", monospace;
     font-size: 10.5px;
     color: {theme.fg_muted};
+}}
+
+/* ── Responsive wide-window desktop layout ─────────────────────────────── */
+.sp-pro-wide {{
+    background-image: radial-gradient(circle at 12% 0%, {accent_wash}, transparent 46%);
+}}
+.sp-hero-card {{
+    background-image: {block_img};
+    background-color: {block_bg};
+    border: 1px solid {theme.border};
+    border-radius: 22px;
+    padding: 16px 16px 18px 16px;
+    box-shadow: {block_shadow};
+}}
+.sp-pro-wide .sp-hero-card {{
+    background-image: radial-gradient(circle at 50% 40%, {pill_active_bg}, transparent 62%), {block_img};
+}}
+.sp-pro-wide .sp-display {{
+    font-size: 30px;
+}}
+.sp-pro-wide .sp-anc-pill {{
+    padding: 8px 12px 8px 12px;
+    font-size: 12.5px;
+}}
+.sp-pro-wide .sp-tab {{
+    padding: 9px 16px 11px 16px;
+    font-size: 12.5px;
+}}
+.sp-pro-wide .sp-row-block {{
+    padding: 14px 18px 14px 18px;
+}}
+.sp-surface-pane {{
+    background-color: {surface_bg};
+    border: 1px solid {theme.border};
+    border-top: 1px solid {theme.border};
+    border-radius: 22px;
+    padding: 14px 18px 16px 18px;
+    box-shadow: {block_shadow};
+}}
+.sp-simple-wide {{
+    background-image: radial-gradient(circle at 50% 48%, {accent_wash}, transparent 52%);
+}}
+.sp-simple-hero-card {{
+    background-image: radial-gradient(circle at 50% 38%, {pill_active_bg}, transparent 62%), {block_img};
+    background-color: {block_bg};
+    border: 1px solid {theme.border};
+    border-radius: 22px;
+    padding: 20px 18px 22px 18px;
+    box-shadow: {block_shadow};
 }}
 """
