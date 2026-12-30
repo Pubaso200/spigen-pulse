@@ -12,6 +12,8 @@ import subprocess
 from dataclasses import dataclass, field
 from typing import Any
 
+from rcsp import APP_VERSION
+
 try:
     import dbus
 except Exception:
@@ -605,7 +607,7 @@ def media_action(verb: str) -> bool:
 def build_report_dict(snap: DeviceSnapshot) -> dict[str, Any]:
     return {
         "app": "Spigen Pulse",
-        "version": "1.0.0",
+        "version": APP_VERSION,
         "author": "Asmit Upadhyay",
         "credit": "Developed by Asmit Upadhyay",
         "name": snap.name,

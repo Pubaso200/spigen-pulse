@@ -1,6 +1,7 @@
 """Integration tests for the Windows desktop loopback HTTP bridge & Web UI."""
 from __future__ import annotations
 
+import http.client
 import json
 import pathlib
 import sys
@@ -63,6 +64,7 @@ class TestWinAppBridge(unittest.TestCase):
         self.assertEqual(code, 200)
         st = json.loads(raw.decode("utf-8"))
         self.assertEqual(st["author"], "Asmit Upadhyay")
+        self.assertEqual(st["version"], rcsp.APP_VERSION)
         self.assertEqual(len(st["themes"]), 9)
         token = st["token"]
 
@@ -81,6 +83,16 @@ class TestWinAppBridge(unittest.TestCase):
 
         c_bad_act, _ = self._post("/api/action", {"action": "nonexistent"}, token=token)
         self.assertEqual(c_bad_act, 400)
+
+    def test_rejects_foreign_host_header(self) -> None:
+        conn = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=3)
+        try:
+            conn.request("GET", "/api/state", headers={"Host": "evil.example"})
+            resp = conn.getresponse()
+            resp.read()
+            self.assertEqual(resp.status, 403)
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

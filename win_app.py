@@ -275,7 +275,15 @@ def _make_handler(bridge: PulseBridge):
             self.end_headers()
             self.wfile.write(data)
 
+        def _valid_host(self) -> bool:
+            host = (self.headers.get("Host") or "").strip().lower()
+            hostname = host.rsplit(":", 1)[0] if ":" in host else host
+            return hostname in {"127.0.0.1", "localhost"}
+
         def do_GET(self) -> None:
+            if not self._valid_host():
+                self.send_error(403)
+                return
             path = urlparse(self.path).path
             if path == "/api/state":
                 self._send_json(200, bridge.get_state())
@@ -297,6 +305,9 @@ def _make_handler(bridge: PulseBridge):
             self.wfile.write(data)
 
         def do_POST(self) -> None:
+            if not self._valid_host():
+                self.send_error(403)
+                return
             path = urlparse(self.path).path
             if path != "/api/action":
                 self.send_error(404)
@@ -355,24 +366,24 @@ def main(argv: list[str] | None = None) -> int:
             threading.Event().wait()
             return 0
 
-            try:
-                import webview
+        try:
+            import webview
 
-                webview.create_window(
-                    "Spigen Pulse",
-                    url,
-                    width=840,
-                    height=780,
-                    min_size=(680, 580),
-                    background_color="#050505",
-                )
-                webview.start()
-                return 0
-            except Exception:
-                webbrowser.open(url)
-                print(f"Spigen Pulse opened in browser: {url} (Press Ctrl+C to quit)")
-                threading.Event().wait()
-                return 0
+            webview.create_window(
+                "Spigen Pulse",
+                url,
+                width=840,
+                height=780,
+                min_size=(680, 580),
+                background_color="#050505",
+            )
+            webview.start()
+            return 0
+        except Exception:
+            webbrowser.open(url)
+            print(f"Spigen Pulse opened in browser: {url} (Press Ctrl+C to quit)")
+            threading.Event().wait()
+            return 0
     except KeyboardInterrupt:
         return 0
     finally:

@@ -1,36 +1,48 @@
-name: CI & Build
+name: CI & Release
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # SHA-256 of the release signing certificate used since v1.0.0.
+  # Release APKs must match this for in-place Android upgrades to keep working.
+  ANDROID_RELEASE_CERT_SHA256: 0b2f27418772a0b2320438747605826b3d54ffb029371eb06f005fe0e57ddb45
 
 jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+      - name: Install Ruff
+        run: python -m pip install ruff==0.17.8
       - name: Install Windows dependencies
         if: runner.os == 'Windows'
-        run: python -m pip install -r requirements-windows.txt pytest
-      - name: Install Linux test dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-gi python3-gi-cairo python3-cairo python3-dbus gir1.2-gtk-4.0 gir1.2-adw-1
-          python -m pip install pytest
+        run: python -m pip install -r requirements-windows.txt
+      - name: Lint with Ruff
+        run: python -m ruff check .
       - name: Syntax check
-        run: python -m py_compile rcsp.py themes.py deps.py backend.py win_audio.py ble_winrt.py win_app.py
-      - name: Run unit & API tests
+        run: python -m py_compile app.py backend.py ble_ctrl.py ble_winrt.py deps.py rcsp.py themes.py win_app.py win_audio.py
+      - name: Run unit tests
         run: python -m unittest discover -s tests -v
 
   build-windows:
@@ -38,16 +50,199 @@ jobs:
     needs: test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-windows.txt
       - name: Install build & runtime dependencies
         run: python -m pip install -r requirements-windows.txt pyinstaller
       - name: Build SpigenPulse.exe
-        run: pyinstaller --noconfirm packaging/spigen-pulse.pyinstaller.spec
-      - name: Upload Windows artifact
-        uses: actions/upload-artifact@v4
+        run: pyinstaller --noconfirm --clean packaging/spigen-pulse.pyinstaller.spec
+      - name: Verify executable
+        shell: pwsh
+        run: |
+          $exe = Get-Item "dist/SpigenPulse.exe"
+          if ($exe.Length -lt 1MB) { throw "SpigenPulse.exe is unexpectedly small: $($exe.Length) bytes" }
+          Get-FileHash "dist/SpigenPulse.exe" -Algorithm SHA256 | Format-List
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: SpigenPulse-Windows
           path: dist/SpigenPulse.exe
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android APK
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+      - name: Install icon tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-gdkpixbuf-2.0
+      - name: Check release signing secrets
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          SPIGEN_KEYSTORE_BASE64: ${{ secrets.SPIGEN_KEYSTORE_BASE64 }}
+          SPIGEN_KEY_PASS: ${{ secrets.SPIGEN_KEY_PASS }}
+          SPIGEN_KEY_ALIAS: ${{ secrets.SPIGEN_KEY_ALIAS }}
+        run: |
+          missing=0
+          for name in SPIGEN_KEYSTORE_BASE64 SPIGEN_KEY_PASS SPIGEN_KEY_ALIAS; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::Missing repository secret: $name"
+              missing=1
+            fi
+          done
+          exit "$missing"
+      - name: Decode release keystore
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          SPIGEN_KEYSTORE_BASE64: ${{ secrets.SPIGEN_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/signing"
+          printf '%s' "$SPIGEN_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/signing/release.jks"
+          chmod 600 "$RUNNER_TEMP/signing/release.jks"
+      - name: Build APK
+        env:
+          SPIGEN_PYTHON: /usr/bin/python3
+          SPIGEN_KEYSTORE: ${{ startsWith(github.ref, 'refs/tags/v') && format('{0}/signing/release.jks', runner.temp) || '' }}
+          SPIGEN_KEY_ALIAS: ${{ secrets.SPIGEN_KEY_ALIAS }}
+          SPIGEN_KEY_PASS: ${{ secrets.SPIGEN_KEY_PASS }}
+        run: ./android/build.sh
+      - name: Verify APK signature
+        env:
+          IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          build_tools="$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$build_tools/apksigner" verify --min-sdk-version 23 --verbose android/SpigenPulse.apk
+          "$build_tools/apksigner" verify --print-certs android/SpigenPulse.apk | tee "$RUNNER_TEMP/apk-certs.txt"
+          if [ "$IS_RELEASE" = "true" ]; then
+            if ! grep -qi "$ANDROID_RELEASE_CERT_SHA256" "$RUNNER_TEMP/apk-certs.txt"; then
+              echo "::error::Release APK is not signed with the v1.0.0 upgrade-compatible key"
+              exit 1
+            fi
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SpigenPulse-Android
+          path: android/SpigenPulse.apk
+          if-no-files-found: error
+
+  build-linux:
+    name: Build Linux tarball
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Build deterministic tarball and verify reproducibility
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' rcsp.py)"
+          ./packaging/build-linux-tarball.sh dist
+          ./packaging/build-linux-tarball.sh "$RUNNER_TEMP/tarball-check"
+          cmp "dist/spigen-pulse-v${version}-linux.tar.gz" "$RUNNER_TEMP/tarball-check/spigen-pulse-v${version}-linux.tar.gz"
+          tar -tzf "dist/spigen-pulse-v${version}-linux.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SpigenPulse-Linux
+          path: dist/spigen-pulse-*-linux.tar.gz
+          if-no-files-found: error
+
+  build-arch:
+    name: Build Arch package
+    needs: [test, build-linux]
+    runs-on: ubuntu-latest
+    container: archlinux:base-devel
+    steps:
+      - name: Prepare Arch build environment
+        run: |
+          pacman -Syu --noconfirm --needed git python python-gobject python-cairo python-dbus gdk-pixbuf2 zstd
+          useradd -m builder
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: SpigenPulse-Linux
+          path: dist
+      - name: Build package with makepkg
+        run: |
+          set -euo pipefail
+          workspace="$(pwd)"
+          mkdir -p /tmp/srcdest
+          cp dist/spigen-pulse-*-linux.tar.gz /tmp/srcdest/
+          chown -R builder:builder /tmp/srcdest "$workspace"
+          su builder -c "cd '$workspace/packaging' && SRCDEST=/tmp/srcdest PKGDEST='$workspace/dist' makepkg -d --noconfirm --cleanbuild"
+          ls -lh dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SpigenPulse-Arch
+          path: dist/spigen-pulse-*.pkg.tar.zst
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, build-windows, build-android, build-linux, build-arch]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Prepare release assets, checksums and notes
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          mv assets/SpigenPulse.apk "assets/SpigenPulse-${TAG}.apk"
+          expected=(
+            "SpigenPulse.exe"
+            "SpigenPulse-${TAG}.apk"
+            "spigen-pulse-${TAG}-linux.tar.gz"
+            "spigen-pulse-${version}-1-any.pkg.tar.zst"
+          )
+          for f in "${expected[@]}"; do
+            if [ ! -s "assets/$f" ]; then
+              echo "::error::Missing release asset: $f"
+              exit 1
+            fi
+          done
+          (cd assets && sha256sum "${expected[@]}" > SHA256SUMS.txt && sha256sum -c SHA256SUMS.txt)
+          sed -e "s/__TAG__/${TAG}/g" -e "s/__VERSION__/${version}/g" .github/release-notes.md > release-notes.md
+          {
+            cat release-notes.md
+            echo
+            echo "### SHA-256 checksums"
+            echo '```'
+            cat assets/SHA256SUMS.txt
+            echo '```'
+          } > final-notes.md
+          cat final-notes.md
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" assets/* --clobber
+            gh release edit "$TAG" --title "Spigen Pulse $TAG" --notes-file final-notes.md --latest
+          else
+            gh release create "$TAG" assets/* --title "Spigen Pulse $TAG" --notes-file final-notes.md --verify-tag --latest
+          fi

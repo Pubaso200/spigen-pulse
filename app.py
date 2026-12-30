@@ -577,7 +577,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
             or os.environ.get("SPIGEN_MAC", "")
             or str(self.settings.get("target_mac", ""))
         ).strip().upper()
-        ble_hint = str(self.settings.get("ble_mac_hint", "")).strip().upper()
+        ble_hint = str(self.settings.get("ble_mac_hint", "")).strip().upper() or hint_mac
 
         self.cache = backend.HardwareCache(hint_mac=hint_mac)
         self.snap = backend.DeviceSnapshot()

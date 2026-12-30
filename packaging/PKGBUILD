@@ -1,9 +1,10 @@
 # Maintainer: Asmit Upadhyay
 pkgname=spigen-pulse
-pkgver=1.0.0
+pkgver=1.0.1
 pkgrel=1
 pkgdesc="Native Linux GTK4/Libadwaita companion app for Spigen Audio SA-HP P10 headphones"
 arch=('any')
+url="https://github.com/Pubaso200/spigen-pulse"
 license=('MIT')
 depends=(
     'python'
@@ -19,35 +20,23 @@ optdepends=(
     'playerctl: MPRIS media controls (Prev / Play-Pause / Next)'
     'bluez-utils: optional bluetoothctl fallback'
 )
-
-build() {
-    local srcdir="${startdir}/.."
-    mkdir -p "$srcdir/_icons"
-    python3 - "$srcdir/icon.png" "$srcdir/_icons" <<'PY'
-import sys, pathlib, gi
-gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf
-src, root = sys.argv[1], pathlib.Path(sys.argv[2])
-for sz in (48, 64, 128, 256, 512):
-    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(src, sz, sz, True)
-    pb.savev(str(root / f"{sz}.png"), "png", [], [])
-PY
-}
+source=("spigen-pulse-v$pkgver-linux.tar.gz::$url/releases/download/v$pkgver/spigen-pulse-v$pkgver-linux.tar.gz")
+sha256sums=('fdd04885ba56ebd849503b8b6e9da952caa8fa36b054f2f568765ed32800d467')
 
 package() {
-    local srcdir="${startdir}/.."
+    cd "$srcdir/spigen-pulse-$pkgver"
     install -dm755 "$pkgdir/usr/share/spigen-pulse"
     install -m644 \
-        "$srcdir/app.py" \
-        "$srcdir/backend.py" \
-        "$srcdir/ble_ctrl.py" \
-        "$srcdir/rcsp.py" \
-        "$srcdir/themes.py" \
-        "$srcdir/deps.py" \
-        "$srcdir/hero.png" \
-        "$srcdir/icon.png" \
+        app.py \
+        backend.py \
+        ble_ctrl.py \
+        rcsp.py \
+        themes.py \
+        deps.py \
+        hero.png \
+        icon.png \
         "$pkgdir/usr/share/spigen-pulse/"
-    install -Dm755 "$srcdir/spigen-pulse" "$pkgdir/usr/bin/spigen-pulse"
+    install -Dm755 spigen-pulse "$pkgdir/usr/bin/spigen-pulse"
 
     install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/spigen-pulse.desktop" <<'EOF'
 [Desktop Entry]
@@ -62,8 +51,5 @@ Keywords=headphones;bluetooth;spigen;p10;anc;eq;
 StartupWMClass=dev.ryoku.spigenpulse
 EOF
 
-    for sz in 48 64 128 256 512; do
-        install -Dm644 "$srcdir/_icons/${sz}.png" "$pkgdir/usr/share/icons/hicolor/${sz}x${sz}/apps/spigen-pulse.png"
-    done
-    rm -rf "$srcdir/_icons"
+    install -Dm644 icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/spigen-pulse.png"
 }

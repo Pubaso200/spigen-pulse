@@ -932,6 +932,7 @@ public final class MainActivity extends Activity implements BleController.Listen
             @Override
             public void onClick(View v) {
                 themeKey = "system";
+                simpleMode = false;
                 legacyMode = false;
                 heroFloat = true;
                 showParticles = true;
@@ -945,7 +946,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         rlp.gravity = Gravity.CENTER_HORIZONTAL;
         col.addView(reset, rlp);
 
-        TextView credit = label("Spigen Pulse v1.0.0 · Developed by Asmit Upadhyay", 11, theme.fgDim, false, false);
+        TextView credit = label("Spigen Pulse v" + RcspCodec.APP_VERSION + " · Developed by Asmit Upadhyay", 11, theme.fgDim, false, false);
         credit.setGravity(Gravity.CENTER);
         credit.setPadding(0, dp(16), 0, dp(8));
         col.addView(credit);
@@ -1116,9 +1117,11 @@ public final class MainActivity extends Activity implements BleController.Listen
             sceneRow.setVisibility("anc".equals(topGroup) ? View.VISIBLE : View.GONE);
             levelRow.setVisibility(("anc".equals(topGroup) && m.hasLevels) ? View.VISIBLE : View.GONE);
             for (Map.Entry<String, Button> e : sceneBtns.entrySet()) {
+                e.getValue().setEnabled(st.connected);
                 styleChip(e.getValue(), e.getKey().equals(st.ancKey));
             }
             for (Map.Entry<Integer, Button> e : levelBtns.entrySet()) {
+                e.getValue().setEnabled(st.connected);
                 styleChip(e.getValue(), e.getKey() == st.ancLevel);
             }
             ancDesc.setText(st.connected ? m.desc : "Connect your P10 to switch noise control");

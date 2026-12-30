@@ -116,22 +116,11 @@ else
     install -m 0755 "$SRC_DIR/spigen-pulse" "$BIN_DST/spigen-pulse"
 fi
 
-# Install icons across standard freedesktop sizes (uses Pillow or rsvg/gdk-pixbuf if available).
+# Install the 512x512 app icon into the freedesktop hicolor theme.
 install_icons() {
     local src_icon="$SRC_DIR/icon.png"
     [ -f "$src_icon" ] || return 0
-    for sz in 48 64 128 256 512; do
-        mkdir -p "$ICON_ROOT/${sz}x${sz}/apps"
-    done
-    "$PYTHON" - "$src_icon" "$ICON_ROOT" <<'PY'
-import sys, pathlib, gi
-gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf
-src, root = sys.argv[1], pathlib.Path(sys.argv[2])
-for sz in (48, 64, 128, 256, 512):
-    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(src, sz, sz, True)
-    pb.savev(str(root / f"{sz}x{sz}" / "apps" / "spigen-pulse.png"), "png", [], [])
-PY
+    install -Dm644 "$src_icon" "$ICON_ROOT/512x512/apps/spigen-pulse.png"
 }
 install_icons
 

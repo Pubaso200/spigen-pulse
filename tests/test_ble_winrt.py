@@ -50,6 +50,28 @@ class TestBleakController(unittest.TestCase):
         finally:
             ctrl.close()
 
+    def test_stale_disconnect_callback_and_retry_ignored(self) -> None:
+        events: list[rcsp.BleState] = []
+        ctrl = ble_winrt.BleakSpigenController(events.append)
+        try:
+            active = object()
+            stale = object()
+            ctrl._client = active
+            before = len(events)
+            ctrl._on_disconnected(stale)
+            self.assertIs(ctrl._client, active)
+            self.assertEqual(len(events), before)
+
+            ctrl.disconnect()
+            stale_gen = ctrl._connect_gen
+            ctrl.reconnect_now()  # Bleak unavailable in unit tests; bumps generation too
+            self.assertFalse(ctrl._is_current_locked(stale_gen))
+            before = len(events)
+            ctrl._retry_fire(stale_gen)
+            self.assertEqual(len(events), before)
+        finally:
+            ctrl.close()
+
 
 if __name__ == "__main__":
     unittest.main()

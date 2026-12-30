@@ -5,7 +5,7 @@
   for <strong>Linux</strong> (GTK4 + Libadwaita + Cairo), <strong>Windows 10/11</strong> (Edge WebView2 + WinRT BLE), and <strong>Android 7.0 – 17</strong> (native Java + BLE GATT).</p>
   <p><em>Developed by <strong>Asmit Upadhyay</strong></em></p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.0.0-white?style=flat-square" alt="Version 1.0.0">
+    <img src="https://img.shields.io/badge/version-1.0.1-white?style=flat-square" alt="Version 1.0.1">
     <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License">
     <img src="https://img.shields.io/badge/Linux-GTK4%20%7C%20Libadwaita-orange?style=flat-square" alt="Linux GTK4">
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square" alt="Windows 10/11">
@@ -17,15 +17,15 @@
 
 ## Download (No Terminal Needed for Windows & Android!)
 
-Grab the latest ready-to-run installers from **[Releases (v1.0.0)](https://github.com/Pubaso200/spigen-pulse/releases/latest)**:
+Grab the latest ready-to-run installers from **[Releases (v1.0.1)](https://github.com/Pubaso200/spigen-pulse/releases/latest)**:
 
 | Platform | File | How to Install |
 | --- | --- | --- |
-| **Windows 10 / 11** | [`SpigenPulse.exe`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.0/SpigenPulse.exe) *(14 MB)* | Download & double-click — no Python, no terminal needed |
-| **Android 7.0 – 17** | [`SpigenPulse-v1.0.0.apk`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.0/SpigenPulse-v1.0.0.apk) *(345 KB)* | Download on phone & tap to install |
-| **Arch / CachyOS / Manjaro / EndeavourOS** | [`spigen-pulse-1.0.0-1-any.pkg.tar.zst`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.0/spigen-pulse-1.0.0-1-any.pkg.tar.zst) *(625 KB)* | `sudo pacman -U spigen-pulse-1.0.0-1-any.pkg.tar.zst` |
-| **All Other Linux Distros** | [`spigen-pulse-v1.0.0-linux.tar.gz`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.0/spigen-pulse-v1.0.0-linux.tar.gz) *(402 KB)* | Extract & run `./install.sh --install-deps` |
-| **Checksums** | [`SHA256SUMS.txt`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.0/SHA256SUMS.txt) | Verify download integrity |
+| **Windows 10 / 11** | [`SpigenPulse.exe`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.1/SpigenPulse.exe) *(14 MB)* | Download & double-click — no Python, no terminal needed |
+| **Android 7.0 – 17** | [`SpigenPulse-v1.0.1.apk`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.1/SpigenPulse-v1.0.1.apk) *(345 KB)* | Download on phone & tap to install |
+| **Arch / CachyOS / Manjaro / EndeavourOS** | [`spigen-pulse-1.0.1-1-any.pkg.tar.zst`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.1/spigen-pulse-1.0.1-1-any.pkg.tar.zst) *(411 KB)* | `sudo pacman -U spigen-pulse-1.0.1-1-any.pkg.tar.zst` |
+| **All Other Linux Distros** | [`spigen-pulse-v1.0.1-linux.tar.gz`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.1/spigen-pulse-v1.0.1-linux.tar.gz) *(405 KB)* | Extract & run `./install.sh --install-deps` |
+| **Checksums** | [`SHA256SUMS.txt`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.1/SHA256SUMS.txt) | Verify download integrity |
 
 ---
 
@@ -160,14 +160,14 @@ pip install -r requirements-windows.txt pyinstaller
 pyinstaller --noconfirm packaging/spigen-pulse.pyinstaller.spec
 ```
 
-GitHub Actions ([.github/workflows/ci-build.yml](.github/workflows/ci-build.yml)) runs the test suite on **Ubuntu & Windows** and automatically builds & uploads `SpigenPulse.exe` on every push to `main`.
+GitHub Actions ([.github/workflows/ci-build.yml](.github/workflows/ci-build.yml)) runs tests and lint on **Ubuntu & Windows**, builds the Windows EXE, Android APK, Linux tarball and Arch package on every push, and publishes all release assets with checksums when a `v*` tag is pushed.
 
 ---
 
 ## Build & Install — Android (7.0 – 17)
 
 Pure native Android project under [android/](android/) (`minSdk 24` → `targetSdk 35`, live-tested on **Nothing Phone (3a), Android 17 / API 37**):
-- No Gradle daemon required — builds & signs a **~345 KB** APK in ~2 seconds with `aapt2`, `javac --release 11`, `d8`, `zipalign`, and `apksigner` (v1/v2/v3 signatures)
+- No Gradle daemon required — builds & signs a **~345 KB** APK in ~2 seconds with `aapt2`, `javac --release 11`, `d8`, `zipalign`, and `apksigner` (APK Signature Scheme v2/v3, plus legacy v1 JAR signature)
 - Properly handles runtime permissions across **Android 7–11** (`ACCESS_FINE_LOCATION`) and **Android 12–17** (`BLUETOOTH_SCAN` `neverForLocation` + `BLUETOOTH_CONNECT`)
 - Elastic rubber-band sliding pill navigation & ANC dock (`ElasticPillDock.java`)
 
@@ -195,6 +195,10 @@ adb install -r android/SpigenPulse.apk
   - [rcsp.py](rcsp.py) — pure-Python RCSP codec, stream reassembler & state models (shared by Linux & Windows)
   - [RcspCodec.java](android/src/dev/ryoku/spigenpulse/RcspCodec.java) — matching pure-Java RCSP core for Android
   - [themes.py](themes.py) & [ThemePalette.java](android/src/dev/ryoku/spigenpulse/ThemePalette.java) — synchronized 9-theme system
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md) for version history. **v1.0.1** fixes the Windows app launch bug, tightens BLE disconnect/reconnect handling, and adds full release automation.
 
 ## Known Issues & Limitations
 

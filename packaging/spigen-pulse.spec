@@ -1,8 +1,10 @@
 Name:           spigen-pulse
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        Native Linux GTK4/Libadwaita companion app for Spigen Audio SA-HP P10
 License:        MIT
+URL:            https://github.com/Pubaso200/spigen-pulse
+Source0:        %{url}/releases/download/v%{version}/spigen-pulse-v%{version}-linux.tar.gz
 BuildArch:      noarch
 
 Requires:       python3 >= 3.10
@@ -21,8 +23,14 @@ ANC headphones with live BlueZ BLE GATT / JieLi RCSP control, 10-band hardware
 DSP EQ, button remapping, sleep timer, and PipeWire/PulseAudio controls.
 Developed by Asmit Upadhyay.
 
+%prep
+%autosetup -n spigen-pulse-%{version}
+
+%build
+# Pure Python application; nothing to compile.
+
 %install
-mkdir -p %{buildroot}%{_datadir}/spigen-pulse
+install -dm755 %{buildroot}%{_datadir}/spigen-pulse
 install -m644 app.py backend.py ble_ctrl.py rcsp.py themes.py deps.py hero.png icon.png \
     %{buildroot}%{_datadir}/spigen-pulse/
 install -Dm755 spigen-pulse %{buildroot}%{_bindir}/spigen-pulse
@@ -39,20 +47,16 @@ Keywords=headphones;bluetooth;spigen;p10;anc;eq;
 StartupWMClass=dev.ryoku.spigenpulse
 EOF
 
-python3 - icon.png %{buildroot}%{_datadir}/icons/hicolor <<'PY'
-import sys, pathlib, gi
-gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import GdkPixbuf
-src, root = sys.argv[1], pathlib.Path(sys.argv[2])
-for sz in (48, 64, 128, 256, 512):
-    out = root / f"{sz}x{sz}" / "apps"
-    out.mkdir(parents=True, exist_ok=True)
-    pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(src, sz, sz, True)
-    pb.savev(str(out / "spigen-pulse.png"), "png", [], [])
-PY
+install -Dm644 icon.png %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/spigen-pulse.png
 
 %files
 %{_bindir}/spigen-pulse
 %{_datadir}/spigen-pulse/
 %{_datadir}/applications/spigen-pulse.desktop
-%{_datadir}/icons/hicolor/*/apps/spigen-pulse.png
+%{_datadir}/icons/hicolor/512x512/apps/spigen-pulse.png
+
+%changelog
+* Wed Dec 30 2026 Asmit Upadhyay <207376490+Pubaso200@users.noreply.github.com> - 1.0.1-1
+- Fix Windows window launch, harden BLE/UI handling, add release automation and docs.
+* Tue Dec 29 2026 Asmit Upadhyay <207376490+Pubaso200@users.noreply.github.com> - 1.0.0-1
+- Initial release.

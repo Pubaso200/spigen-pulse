@@ -42,18 +42,7 @@ modules:
         Keywords=headphones;bluetooth;spigen;p10;anc;eq;
         StartupWMClass=dev.ryoku.spigenpulse
         EOF
-      - |
-        python3 - icon.png /app/share/icons/hicolor <<'PY'
-        import sys, pathlib, gi
-        gi.require_version("GdkPixbuf", "2.0")
-        from gi.repository import GdkPixbuf
-        src, root = sys.argv[1], pathlib.Path(sys.argv[2])
-        for sz in (48, 64, 128, 256, 512):
-            out = root / f"{sz}x{sz}" / "apps"
-            out.mkdir(parents=True, exist_ok=True)
-            pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(src, sz, sz, True)
-            pb.savev(str(out / "dev.ryoku.spigenpulse.png"), "png", [], [])
-        PY
+      - install -Dm644 icon.png /app/share/icons/hicolor/512x512/apps/dev.ryoku.spigenpulse.png
     sources:
       - type: dir
         path: ..

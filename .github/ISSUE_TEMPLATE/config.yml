@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/Pubaso200/spigen-pulse/security/advisories/new
+    about: Report security issues privately.
+  - name: Latest release & downloads
+    url: https://github.com/Pubaso200/spigen-pulse/releases/latest
+    about: Download installers and check release notes.

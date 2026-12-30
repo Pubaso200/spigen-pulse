@@ -6,14 +6,40 @@ set -euo pipefail
 
 DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DIR/.." && pwd)"
-SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/.local/opt/android-sdk}}"
-BUILD_TOOLS="${BUILD_TOOLS:-$SDK/build-tools/35.0.0}"
-ANDROID_JAR="${ANDROID_JAR:-$SDK/platforms/android-35/android.jar}"
+PYTHON="${SPIGEN_PYTHON:-python3}"
+
+SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+if [ -z "$SDK" ] || [ ! -d "$SDK" ]; then
+    for cand in "$HOME/Android/Sdk" "$HOME/.local/opt/android-sdk" "/usr/local/lib/android/sdk"; do
+        if [ -d "$cand" ]; then
+            SDK="$cand"
+            break
+        fi
+    done
+fi
+[ -n "$SDK" ] && [ -d "$SDK" ] || { echo "Missing Android SDK (set ANDROID_SDK_ROOT or install platform 35 + build-tools 35.0.0)" >&2; exit 1; }
+
+if [ -z "${BUILD_TOOLS:-}" ]; then
+    if [ -d "$SDK/build-tools/35.0.0" ]; then
+        BUILD_TOOLS="$SDK/build-tools/35.0.0"
+    else
+        BUILD_TOOLS="$(find "$SDK/build-tools" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -1 || true)"
+    fi
+fi
+if [ -z "${ANDROID_JAR:-}" ]; then
+    if [ -f "$SDK/platforms/android-35/android.jar" ]; then
+        ANDROID_JAR="$SDK/platforms/android-35/android.jar"
+    else
+        ANDROID_JAR="$(find "$SDK/platforms" -maxdepth 2 -path '*/android-*/android.jar' 2>/dev/null | sort -V | tail -1 || true)"
+    fi
+fi
 JAVA_HOME="${JAVA_HOME:-$HOME/.local/opt/jdk-25}"
 export PATH="$JAVA_HOME/bin:$BUILD_TOOLS:$PATH"
 
-[ -f "$ANDROID_JAR" ] || { echo "Missing $ANDROID_JAR (install Android SDK platform 35)" >&2; exit 1; }
-[ -x "$BUILD_TOOLS/aapt2" ] || { echo "Missing aapt2 in $BUILD_TOOLS" >&2; exit 1; }
+[ -n "$BUILD_TOOLS" ] && [ -x "$BUILD_TOOLS/aapt2" ] || { echo "Missing aapt2 in ${BUILD_TOOLS:-Android build-tools}" >&2; exit 1; }
+[ -n "$ANDROID_JAR" ] && [ -f "$ANDROID_JAR" ] || { echo "Missing Android platform android.jar (install Android SDK platform 35)" >&2; exit 1; }
+[ -x "$JAVA_HOME/bin/javac" ] || { echo "Missing javac in JAVA_HOME=$JAVA_HOME" >&2; exit 1; }
+command -v "$PYTHON" >/dev/null 2>&1 || { echo "Missing Python interpreter: $PYTHON" >&2; exit 1; }
 
 OUT="$DIR/build"
 rm -rf "$OUT"
@@ -23,7 +49,7 @@ mkdir -p "$OUT/compiled" "$OUT/gen" "$OUT/classes" "$OUT/dex"
 mkdir -p "$DIR/res/drawable-nodpi"
 cp -f "$ROOT/hero.png" "$DIR/res/drawable-nodpi/hero.png"
 
-python3 - "$ROOT/icon.png" "$DIR/res" <<'PY'
+"$PYTHON" - "$ROOT/icon.png" "$DIR/res" <<'PY'
 import sys, pathlib, gi
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import GdkPixbuf
@@ -70,7 +96,7 @@ find "$OUT/classes" -name "*.class" > "$OUT/classes.txt"
     $(cat "$OUT/classes.txt")
 
 # 5. Add classes.dex to APK (uses Python stdlib zipfile so 'zip' CLI isn't required)
-python3 - "$OUT/unsigned.apk" "$OUT/dex/classes.dex" <<'PY'
+"$PYTHON" - "$OUT/unsigned.apk" "$OUT/dex/classes.dex" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "a", compression=zipfile.ZIP_DEFLATED) as zf:
     zf.write(sys.argv[2], "classes.dex")
@@ -84,6 +110,10 @@ KEYSTORE="${SPIGEN_KEYSTORE:-$HOME/.android/spigen-pulse-dev.jks}"
 KEY_ALIAS="${SPIGEN_KEY_ALIAS:-spigenpulse}"
 KEY_PASS="${SPIGEN_KEY_PASS:-spigenpulse}"
 if [ ! -f "$KEYSTORE" ]; then
+    if [ -n "${SPIGEN_KEYSTORE:-}" ]; then
+        echo "Configured keystore not found: $KEYSTORE" >&2
+        exit 1
+    fi
     mkdir -p "$(dirname "$KEYSTORE")"
     "$JAVA_HOME/bin/keytool" -genkeypair -v \
         -keystore "$KEYSTORE" \

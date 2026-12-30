@@ -49,18 +49,18 @@ public final class BleController {
     private final List<ScanMatch> scanHits = new ArrayList<>();
 
     private BluetoothAdapter adapter;
-    private BluetoothLeScanner scanner;
-    private BluetoothGatt gatt;
-    private BluetoothGattCharacteristic writeChar;
-    private BluetoothGattCharacteristic batteryChar;
-    private int writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE;
-    private boolean writeInFlight = false;
-    private boolean scanning = false;
-    private boolean manualDisconnect = false;
-    private boolean closing = false;
-    private boolean directAttemptFailed = false;
+    private volatile BluetoothLeScanner scanner;
+    private volatile BluetoothGatt gatt;
+    private volatile BluetoothGattCharacteristic writeChar;
+    private volatile BluetoothGattCharacteristic batteryChar;
+    private volatile int writeType = BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE;
+    private volatile boolean writeInFlight = false;
+    private volatile boolean scanning = false;
+    private volatile boolean manualDisconnect = false;
+    private volatile boolean closing = false;
+    private volatile boolean directAttemptFailed = false;
     private int sn = 1;
-    private String hintMac;
+    private volatile String hintMac;
     private Runnable connectTimeoutTask = null;
     private Runnable scanTimeoutTask = null;
     private Runnable retryTask = null;
@@ -169,7 +169,11 @@ public final class BleController {
             @Override
             public void run() {
                 retryTask = null;
-                if (!manualDisconnect && !closing && !state.connected && !state.connecting) {
+                boolean idle;
+                synchronized (state) {
+                    idle = !state.connected && !state.connecting;
+                }
+                if (!manualDisconnect && !closing && idle) {
                     start();
                 }
             }
@@ -278,7 +282,7 @@ public final class BleController {
     private final ScanCallback scanCallback = new ScanCallback() {
         @Override
         public void onScanResult(int callbackType, ScanResult result) {
-            if (closing || manualDisconnect) return;
+            if (closing || manualDisconnect || !scanning) return;
             BluetoothDevice dev = result.getDevice();
             if (dev == null) return;
             String addr = dev.getAddress();
@@ -303,13 +307,14 @@ public final class BleController {
 
         @Override
         public void onScanFailed(int errorCode) {
-            scanning = false;
+            stopScan();
             log("ERR", "BLE scan failed: " + errorCode);
             synchronized (state) {
                 state.connecting = false;
                 state.statusText = "Scan failed (" + errorCode + ")";
             }
             emit();
+            if (!manualDisconnect && !closing) scheduleRetry(4000);
         }
     };
 
@@ -427,14 +432,18 @@ public final class BleController {
             state.statusText = "Connecting GATT…";
         }
         emit();
+        BluetoothGatt newGatt = null;
         try {
             if (Build.VERSION.SDK_INT >= 23) {
-                gatt = device.connectGatt(ctx, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
+                newGatt = device.connectGatt(ctx, false, gattCallback, BluetoothDevice.TRANSPORT_LE);
             } else {
-                gatt = device.connectGatt(ctx, false, gattCallback);
+                newGatt = device.connectGatt(ctx, false, gattCallback);
             }
         } catch (Throwable e) {
             log("ERR", "connectGatt: " + e.getMessage());
+        }
+        if (newGatt == null) {
+            log("ERR", "connectGatt returned null");
             synchronized (state) {
                 state.connecting = false;
                 state.statusText = "Connect error (retrying…)";
@@ -443,13 +452,18 @@ public final class BleController {
             scheduleRetry(4000);
             return;
         }
+        gatt = newGatt;
 
         // Prevent Android BLE stack from hanging 30s on stale/unavailable GATT peer
         connectTimeoutTask = new Runnable() {
             @Override
             public void run() {
                 connectTimeoutTask = null;
-                if (closing || manualDisconnect || state.connected) return;
+                boolean connected;
+                synchronized (state) {
+                    connected = state.connected;
+                }
+                if (closing || manualDisconnect || connected) return;
                 log("BLE", "GATT connect timed out; switching to fresh scan");
                 closeGattQuietly();
                 if (fromCachedHint) {
@@ -472,6 +486,14 @@ public final class BleController {
         @Override
         public void onConnectionStateChange(BluetoothGatt g, int status, int newState) {
             if (closing) return;
+            if (g != gatt) {
+                // Callback from a GATT instance we already cancelled/replaced.
+                try {
+                    g.close();
+                } catch (Throwable ignored) {
+                }
+                return;
+            }
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 if (connectTimeoutTask != null) {
                     main.removeCallbacks(connectTimeoutTask);
@@ -520,6 +542,7 @@ public final class BleController {
 
         @Override
         public void onServicesDiscovered(BluetoothGatt g, int status) {
+            if (closing || g != gatt) return;
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 log("ERR", "Services failed: " + status);
                 g.disconnect();
@@ -559,18 +582,19 @@ public final class BleController {
                 return;
             }
 
+            final String mac = g.getDevice().getAddress().toUpperCase(Locale.ROOT);
             writeChar = foundWrite;
             writeType = foundWriteType;
             batteryChar = foundBat;
+            hintMac = mac;
             synchronized (state) {
-                state.bleMac = g.getDevice().getAddress().toUpperCase(Locale.ROOT);
+                state.bleMac = mac;
                 state.writeUuid = foundWrite.getUuid().toString().toLowerCase(Locale.ROOT);
                 state.notifyUuid = foundNotify != null ? foundNotify.getUuid().toString().toLowerCase(Locale.ROOT) : "";
                 state.connected = true;
                 state.connecting = false;
                 state.statusText = "BLE Ready";
             }
-            hintMac = state.bleMac;
             emit();
 
             if (foundNotify != null) {
@@ -578,7 +602,18 @@ public final class BleController {
                 BluetoothGattDescriptor cccd = foundNotify.getDescriptor(CCCD_UUID);
                 if (cccd != null) {
                     writeDescriptorCompat(g, cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);
-                    return; // queryAll triggers in onDescriptorWrite
+                    return; // battery read + queryAll trigger in onDescriptorWrite
+                }
+            }
+            readBatteryAndQueryAll(g);
+        }
+
+        private void readBatteryAndQueryAll(BluetoothGatt g) {
+            if (g != gatt || closing) return;
+            if (batteryChar != null) {
+                try {
+                    g.readCharacteristic(batteryChar);
+                } catch (Throwable ignored) {
                 }
             }
             queryAll();
@@ -586,16 +621,11 @@ public final class BleController {
 
         @Override
         public void onDescriptorWrite(BluetoothGatt g, BluetoothGattDescriptor descriptor, int status) {
-            if (batteryChar != null) {
-                try {
-                    g.readCharacteristic(batteryChar);
-                } catch (Throwable ignored) {
-                }
-            }
+            if (closing || g != gatt) return;
             main.postDelayed(new Runnable() {
                 @Override
                 public void run() {
-                    queryAll();
+                    if (!closing && g == gatt) readBatteryAndQueryAll(g);
                 }
             }, 140);
         }
@@ -603,6 +633,7 @@ public final class BleController {
         @Override
         @SuppressWarnings("deprecation")
         public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic ch, int status) {
+            if (closing || g != gatt) return;
             if (status == BluetoothGatt.GATT_SUCCESS && ch.getValue() != null) {
                 handleRead(ch, ch.getValue());
             }
@@ -610,6 +641,7 @@ public final class BleController {
 
         @Override
         public void onCharacteristicRead(BluetoothGatt g, BluetoothGattCharacteristic ch, byte[] value, int status) {
+            if (closing || g != gatt) return;
             if (status == BluetoothGatt.GATT_SUCCESS && value != null) {
                 handleRead(ch, value);
             }
@@ -626,6 +658,7 @@ public final class BleController {
 
         @Override
         public void onCharacteristicWrite(BluetoothGatt g, BluetoothGattCharacteristic ch, int status) {
+            if (closing || g != gatt) return;
             writeInFlight = false;
             pumpWrites();
         }
@@ -633,11 +666,13 @@ public final class BleController {
         @Override
         @SuppressWarnings("deprecation")
         public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic ch) {
+            if (closing || g != gatt) return;
             if (ch.getValue() != null) handleNotify(ch.getValue());
         }
 
         @Override
         public void onCharacteristicChanged(BluetoothGatt g, BluetoothGattCharacteristic ch, byte[] value) {
+            if (closing || g != gatt) return;
             if (value != null) handleNotify(value);
         }
 

@@ -50,6 +50,8 @@ class BleakSpigenController:
         self._client = None
         self._write_char: str | None = None
         self._write_response = False
+        self._connect_gen = 0
+        self._retry_handle: asyncio.TimerHandle | None = None
 
     def _next_sn(self) -> int:
         with self._state_lock:
@@ -93,10 +95,14 @@ class BleakSpigenController:
         assert self._loop is not None
         return self._loop
 
-    def start(self) -> None:
-        self._manual_disconnect = False
+    def _is_current_locked(self, gen: int) -> bool:
+        return not self._closing and not self._manual_disconnect and gen == self._connect_gen
+
+    def _begin_connect(self, *, force: bool) -> None:
         if BleakScanner is None or BleakClient is None:
             with self._state_lock:
+                self._manual_disconnect = False
+                self._connect_gen += 1
                 self.state.connected = False
                 self.state.connecting = False
                 self.state.status_text = "Install bleak for BLE control"
@@ -104,41 +110,83 @@ class BleakSpigenController:
             self._emit()
             return
         with self._state_lock:
-            if self.state.connected or self.state.connecting:
+            self._manual_disconnect = False
+            if self.state.connected:
                 return
+            if self.state.connecting and not force:
+                return
+            self._connect_gen += 1
+            gen = self._connect_gen
             self.state.connecting = True
             self.state.status_text = "Scanning BLE…"
         self._emit()
         loop = self._ensure_loop()
-        asyncio.run_coroutine_threadsafe(self._connect_loop(), loop)
+        asyncio.run_coroutine_threadsafe(self._connect_loop(gen), loop)
+
+    def start(self) -> None:
+        self._begin_connect(force=False)
 
     def reconnect_now(self) -> None:
-        self._manual_disconnect = False
-        with self._state_lock:
-            if self.state.connected or self.state.connecting:
-                return
-        self.start()
+        self._begin_connect(force=True)
 
     def disconnect(self) -> None:
-        self._manual_disconnect = True
         with self._state_lock:
+            self._manual_disconnect = True
+            self._connect_gen += 1
+            client = self._client
+            self._client = None
+            self._write_char = None
+            self._write_response = False
             self.state.connected = False
             self.state.connecting = False
             self.state.status_text = "BLE Disconnected"
             self._parser.reset()
         self._log("BLE", "Disconnected by user")
         self._emit()
-        if self._loop is not None and self._client is not None:
-            asyncio.run_coroutine_threadsafe(self._disconnect_async(), self._loop)
+        self._disconnect_client(client)
 
-    async def _disconnect_async(self) -> None:
-        client = self._client
-        self._client = None
-        if client is not None:
-            try:
-                await client.disconnect()
-            except Exception:
-                pass
+    def _disconnect_client(self, client) -> None:
+        loop = self._loop
+        if client is None or loop is None or not loop.is_running():
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(self._disconnect_client_async(client), loop)
+        except RuntimeError:
+            pass
+
+    async def _disconnect_client_async(self, client) -> None:
+        if client is None:
+            return
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+
+    def _schedule_retry(self, delay: float, gen: int) -> None:
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            return
+        try:
+            loop.call_soon_threadsafe(self._arm_retry, delay, gen)
+        except RuntimeError:
+            pass
+
+    def _arm_retry(self, delay: float, gen: int) -> None:
+        with self._state_lock:
+            if not self._is_current_locked(gen):
+                return
+        if self._retry_handle is not None:
+            self._retry_handle.cancel()
+        self._retry_handle = self._loop.call_later(delay, self._retry_fire, gen)
+
+    def _retry_fire(self, gen: int) -> None:
+        self._retry_handle = None
+        with self._state_lock:
+            if not self._is_current_locked(gen):
+                return
+            if self.state.connected or self.state.connecting:
+                return
+        self._begin_connect(force=False)
 
     def _is_candidate(self, addr: str, name: str) -> bool:
         a = addr.upper()
@@ -161,27 +209,37 @@ class BleakSpigenController:
         if dirty:
             self._emit()
 
-    def _on_disconnected(self, _client) -> None:
+    def _on_disconnected(self, client) -> None:
         with self._state_lock:
+            # Ignore callbacks from clients that were already replaced or cancelled.
+            if client is not None and client is not self._client:
+                return
+            self._client = None
+            self._write_char = None
+            self._write_response = False
             self.state.connected = False
             self.state.connecting = False
             self.state.status_text = "BLE Disconnected"
-            self._write_char = None
             self._parser.reset()
+            gen = self._connect_gen
+            should_retry = not self._manual_disconnect and not self._closing
         self._log("BLE", "Disconnected")
         self._emit()
-        if not self._manual_disconnect and not self._closing and self._loop is not None:
-            asyncio.run_coroutine_threadsafe(self._delayed_reconnect(), self._loop)
+        if should_retry:
+            self._schedule_retry(4.0, gen)
 
-    async def _delayed_reconnect(self) -> None:
-        await asyncio.sleep(4.0)
-        if not self._manual_disconnect and not self._closing and not self.state.connected:
-            await self._connect_loop()
+    async def _connect_loop(self, gen: int) -> None:
+        def current() -> bool:
+            with self._state_lock:
+                return self._is_current_locked(gen)
 
-    async def _connect_loop(self) -> None:
         try:
+            if not current():
+                return
             self._log("BLE", "Scanning for SA-HP P10 BLE GATT…")
             devices = await BleakScanner.discover(timeout=6.0)
+            if not current():
+                return
             candidates = []
             for d in devices:
                 addr = str(getattr(d, "address", "") or "").upper()
@@ -196,11 +254,15 @@ class BleakSpigenController:
 
             attached = False
             for _rank, dev in candidates:
-                if self._closing or self._manual_disconnect:
+                if not current():
                     return
+                client = None
                 try:
                     client = BleakClient(dev, disconnected_callback=self._on_disconnected)
                     await client.connect(timeout=10.0)
+                    if not current():
+                        await self._disconnect_client_async(client)
+                        return
                     w_uuid = None
                     w_resp = False
                     n_uuids = []
@@ -219,7 +281,7 @@ class BleakSpigenController:
                             if uuid_short(u, "2a19") and "read" in props:
                                 bat_uuid = ch.uuid
                     if not w_uuid:
-                        await client.disconnect()
+                        await self._disconnect_client_async(client)
                         continue
 
                     for nu in n_uuids:
@@ -237,49 +299,59 @@ class BleakSpigenController:
                         except Exception:
                             pass
 
-                    self._client = client
-                    self._write_char = w_uuid
-                    self._write_response = w_resp
                     with self._state_lock:
-                        self._parser.reset()
-                        self.state.connected = True
-                        self.state.connecting = False
-                        self.state.status_text = "BLE Ready"
-                        self.state.ble_mac = str(dev.address).upper()
-                        self.state.write_uuid = w_uuid.lower()
-                        self.state.notify_uuid = n_uuids[0].lower() if n_uuids else ""
-                        if bat_val is not None:
-                            self.state.battery = bat_val
+                        stale = not self._is_current_locked(gen)
+                        if not stale:
+                            addr = str(getattr(dev, "address", "") or "").upper()
+                            self._client = client
+                            self._write_char = w_uuid
+                            self._write_response = w_resp
+                            self._parser.reset()
+                            self.state.connected = True
+                            self.state.connecting = False
+                            self.state.status_text = "BLE Ready"
+                            self.state.ble_mac = addr
+                            self.state.write_uuid = w_uuid.lower()
+                            self.state.notify_uuid = n_uuids[0].lower() if n_uuids else ""
+                            if bat_val is not None:
+                                self.state.battery = bat_val
+                    if stale:
+                        await self._disconnect_client_async(client)
+                        return
+
                     self._log("OK", f"Attached {self.state.ble_mac}")
                     self._emit()
                     await asyncio.sleep(0.15)
-                    await self._query_all_async()
+                    if current():
+                        await self._query_all_async()
                     attached = True
                     break
                 except Exception as e:
+                    if client is not None:
+                        await self._disconnect_client_async(client)
+                    if not current():
+                        return
                     self._log("BLE", f"Skip {getattr(dev, 'address', '?')}: {e}")
 
             if not attached:
                 with self._state_lock:
+                    if not self._is_current_locked(gen):
+                        return
                     self.state.connected = False
                     self.state.connecting = False
                     self.state.status_text = "BLE not advertising (close phone app & retry)"
                 self._emit()
-                if not self._manual_disconnect and not self._closing:
-                    await asyncio.sleep(6.0)
-                    if not self._manual_disconnect and not self._closing:
-                        asyncio.create_task(self._connect_loop())
+                self._schedule_retry(6.0, gen)
         except Exception as e:
             with self._state_lock:
+                if not self._is_current_locked(gen):
+                    return
                 self.state.connected = False
                 self.state.connecting = False
                 self.state.status_text = "BLE error (retrying…)"
             self._log("ERR", str(e))
             self._emit()
-            if not self._manual_disconnect and not self._closing:
-                await asyncio.sleep(6.0)
-                if not self._manual_disconnect and not self._closing:
-                    asyncio.create_task(self._connect_loop())
+            self._schedule_retry(6.0, gen)
 
     async def _write_async(self, pkt: bytes, label: str = "") -> bool:
         client = self._client
@@ -357,13 +429,27 @@ class BleakSpigenController:
         self._send(encode_key_map(int(key_num), int(action), int(fn), self._next_sn()), f"KEY:{key_num}/{action}->{fn}")
 
     def close(self) -> None:
-        self._closing = True
-        self._manual_disconnect = True
+        with self._state_lock:
+            self._closing = True
+            self._manual_disconnect = True
+            self._connect_gen += 1
+            client = self._client
+            self._client = None
+            self._write_char = None
         loop = self._loop
         if loop is not None and loop.is_running():
+            if self._retry_handle is not None:
+                try:
+                    loop.call_soon_threadsafe(self._retry_handle.cancel)
+                except Exception:
+                    pass
+            if client is not None:
+                try:
+                    fut = asyncio.run_coroutine_threadsafe(self._disconnect_client_async(client), loop)
+                    fut.result(timeout=1.5)
+                except Exception:
+                    pass
             try:
-                fut = asyncio.run_coroutine_threadsafe(self._disconnect_async(), loop)
-                fut.result(timeout=1.5)
+                loop.call_soon_threadsafe(loop.stop)
             except Exception:
                 pass
-            loop.call_soon_threadsafe(loop.stop)

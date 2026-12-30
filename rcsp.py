@@ -10,7 +10,7 @@ from struct import pack, unpack_from
 
 APP_NAME = "Spigen Pulse"
 APP_ID = "dev.ryoku.spigenpulse"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 APP_AUTHOR = "Asmit Upadhyay"
 
 # Known SA-HP P10 BLE OUI prefix (auto-discovers any unit's BLE MAC/adapter)
@@ -194,7 +194,7 @@ def encode_hw_eq(gains: list[float], master: float = 0.0, mode: int = 126, sn: i
         raise ValueError("Need 10 EQ bands")
     buf = bytearray((32, 63, mode & 0xFF))
     buf.extend(pack("<h", round(max(-12.0, min(12.0, master)) * 100)))
-    for freq, gain, q in zip(HW_EQ_FREQS, gains, HW_EQ_Q):
+    for freq, gain, q in zip(HW_EQ_FREQS, gains, HW_EQ_Q, strict=True):
         g = max(-8.0, min(8.0, float(gain)))
         buf.extend(pack("<Hhh", freq, round(g * 100), round(q * 100)))
     return pack_rcsp(0xFF, bytes(buf), sn)
