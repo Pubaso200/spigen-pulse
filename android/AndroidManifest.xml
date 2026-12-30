@@ -12,6 +12,10 @@
     <uses-feature
         android:name="android.hardware.bluetooth_le"
         android:required="true" />
+    <!-- CompanionDeviceManager association prompt for in-app A2DP codec switching -->
+    <uses-feature
+        android:name="android.software.companion_device_setup"
+        android:required="false" />
 
     <!-- Android 7–11 (API 24–30) BLE scan & connect -->
     <uses-permission

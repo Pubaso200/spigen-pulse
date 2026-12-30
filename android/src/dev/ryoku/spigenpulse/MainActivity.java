@@ -53,13 +53,14 @@ import java.util.Map;
  * Supports Android 7.0 (API 24) through Android 17 (API 37).
  * Developed by Asmit Upadhyay.
  */
-public final class MainActivity extends Activity implements BleController.Listener {
+public final class MainActivity extends Activity implements BleController.Listener, A2dpCodecController.Listener {
     private static final int REQ_BT_PERMS = 1001;
     private static final String PREFS = "spigen_pulse_prefs";
 
     private SharedPreferences prefs;
     private AudioManager audio;
     private BleController ble;
+    private A2dpCodecController codecController;
     private ThemePalette theme;
     private RcspCodec.BleState bleState = new RcspCodec.BleState();
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -100,6 +101,13 @@ public final class MainActivity extends Activity implements BleController.Listen
     private SeekBar volSeek;
     private TextView volLbl;
     private Switch gamingSwitch;
+
+    // A2DP codec views
+    private LinearLayout codecDockHost;
+    private TextView codecStatusLbl;
+    private TextView codecHint;
+    private ElasticPillDock codecDock;
+    private String codecDockSig = "";
 
     // EQ views
     private EqCurveView eqView;
@@ -143,8 +151,22 @@ public final class MainActivity extends Activity implements BleController.Listen
         harmanOverlay = prefs.getBoolean("harman_overlay", true);
 
         ble = new BleController(this, this, prefs.getString("ble_mac_hint", ""));
+        codecController = new A2dpCodecController(this, this);
         rebuildUi();
+        codecController.start();
         requestBlePermissionsAndStart();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (codecController != null) codecController.refresh();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (codecController != null && codecController.onActivityResult(requestCode, resultCode, data)) return;
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     @Override
@@ -152,6 +174,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         super.onDestroy();
         main.removeCallbacksAndMessages(null);
         if (ble != null) ble.close();
+        if (codecController != null) codecController.close();
     }
 
     @Override
@@ -194,9 +217,16 @@ public final class MainActivity extends Activity implements BleController.Listen
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_BT_PERMS) {
-            if (hasBlePermissions()) ble.start();
-            else Toast.makeText(this, "Bluetooth permission is needed to connect SA-HP P10", Toast.LENGTH_LONG).show();
+            if (hasBlePermissions()) {
+                ble.start();
+                if (codecController != null) codecController.refresh();
+            } else Toast.makeText(this, "Bluetooth permission is needed to connect SA-HP P10", Toast.LENGTH_LONG).show();
         }
+    }
+
+    @Override
+    public void onCodecState(A2dpCodecController.CodecState st) {
+        renderCodecState(st);
     }
 
     @Override
@@ -351,6 +381,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         switchTab(activeTab, false);
         syncStateToUi();
         syncAudioToUi();
+        if (codecController != null) renderCodecState(codecController.getState());
     }
 
     private void updateModeVisibility() {
@@ -592,27 +623,112 @@ public final class MainActivity extends Activity implements BleController.Listen
         gameCard.addView(gamingSwitch);
         addCard(col, gameCard, 12);
 
-        // Audio Format / Codec card (Android manages A2DP AAC/SBC in system Bluetooth settings)
+        // Audio Format & Codec card — in-app A2DP switching (AAC / SBC ...)
         LinearLayout codecCard = makeCard();
-        codecCard.setOrientation(LinearLayout.HORIZONTAL);
-        codecCard.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout codecHdr = new LinearLayout(this);
+        codecHdr.setOrientation(LinearLayout.HORIZONTAL);
+        codecHdr.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout ci = new LinearLayout(this);
         ci.setOrientation(LinearLayout.VERTICAL);
         ci.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         ci.addView(label("Audio Format & Codec", 14, theme.fg, true, false));
-        ci.addView(label("Switch AAC / SBC / HD Audio in Bluetooth", 11.5f, theme.fgMuted, false, false));
-        codecCard.addView(ci);
-        Button codecBtn = makeChipButton("Open", new View.OnClickListener() {
+        codecStatusLbl = label("Reading A2DP codec…", 11.5f, theme.fgMuted, false, false);
+        ci.addView(codecStatusLbl);
+        codecHdr.addView(ci);
+        Button codecSysBtn = makeChipButton("System", new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 openBluetoothSettings();
             }
         });
-        codecCard.addView(codecBtn);
+        codecHdr.addView(codecSysBtn);
+        codecCard.addView(codecHdr);
+
+        codecDockHost = new LinearLayout(this);
+        codecDockHost.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams clhp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clhp.topMargin = dp(10);
+        codecCard.addView(codecDockHost, clhp);
+        codecDock = null;
+        codecDockSig = "";
+
+        codecHint = label("", 11, theme.fgDim, false, false);
+        codecHint.setPadding(0, dp(8), 0, 0);
+        codecHint.setVisibility(View.GONE);
+        codecCard.addView(codecHint);
+
         addCard(col, codecCard, 12);
 
         animateHomeEntrance(col);
         return col;
+    }
+
+    private void renderCodecState(final A2dpCodecController.CodecState st) {
+        if (st == null || codecStatusLbl == null) return;
+        codecStatusLbl.setText(st.statusLine);
+        boolean isError = st.error != null && !st.error.isEmpty();
+        codecStatusLbl.setTextColor(isError ? 0xFFE5484D : theme.fgMuted);
+
+        String hint = st.hint == null ? "" : st.hint;
+        if (hint.isEmpty()) {
+            codecHint.setVisibility(View.GONE);
+        } else {
+            codecHint.setVisibility(View.VISIBLE);
+            codecHint.setText(hint);
+            codecHint.setTextColor(isError ? 0xFFE5484D : theme.fgDim);
+        }
+        if (codecDockHost == null) return;
+
+        boolean showDock = st.connected && st.options != null && !st.options.isEmpty();
+        if (!showDock) {
+            codecDockHost.setVisibility(View.GONE);
+            return;
+        }
+        codecDockHost.setVisibility(View.VISIBLE);
+
+        final int selectedType = st.switching && st.pendingType >= 0 ? st.pendingType : st.activeType;
+        StringBuilder sig = new StringBuilder();
+        for (A2dpCodecController.CodecOption o : st.options) {
+            sig.append(o.type).append(':').append(o.name).append('|');
+        }
+        sig.append("legacy=").append(legacyMode);
+        String sigStr = sig.toString();
+
+        if (codecDock == null || !sigStr.equals(codecDockSig)) {
+            codecDockSig = sigStr;
+            codecDockHost.removeAllViews();
+            codecDock = new ElasticPillDock(
+                    this,
+                    theme.isLight ? 0x12000000 : 0x1AFFFFFF,
+                    Color.TRANSPARENT,
+                    theme.accent,
+                    theme.accentFg,
+                    theme.fgMuted,
+                    1.5f,
+                    12.5f,
+                    8
+            );
+            codecDock.setLegacy(legacyMode);
+            for (final A2dpCodecController.CodecOption o : st.options) {
+                codecDock.addItem(String.valueOf(o.type), o.name, 1f, 12.5f, 8, new ElasticPillDock.OnSelect() {
+                    @Override
+                    public void onSelected(String key, Button button) {
+                        int type = Integer.parseInt(key);
+                        A2dpCodecController.CodecState cur = codecController.getState();
+                        if (cur.switching) return;
+                        if (type == cur.activeType && !cur.needsAssociation) {
+                            bounce(button, 0.92f);
+                            return;
+                        }
+                        codecController.selectCodec(type);
+                    }
+                });
+            }
+            codecDockHost.addView(codecDock, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        if (selectedType >= 0) {
+            codecDock.select(String.valueOf(selectedType), true);
+        }
     }
 
     // ── Tab 2: EQ (Full spacious canvas) ─────────────────────────────────────
