@@ -13,7 +13,8 @@ import android.graphics.Shader;
 import android.view.View;
 
 /**
- * GPU-accelerated VSync-driven SA-HP P10 hero stage with reactive ANC halo rings.
+ * GPU-accelerated VSync-driven SA-HP P10 hero stage with reactive ANC halo rings,
+ * connection handshake bursts, radar search sweep, orbital motes and ambient arcs.
  * Developed by Asmit Upadhyay.
  */
 public final class HeroStageView extends View {
@@ -24,6 +25,7 @@ public final class HeroStageView extends View {
 
     private ThemePalette theme;
     private boolean connected = false;
+    private boolean wasConnected = false;
     private String ancKey = "off";
     private boolean legacy = false;
     private boolean heroFloat = true;
@@ -34,6 +36,7 @@ public final class HeroStageView extends View {
     private float transBlend = 0f;
     private float connBlend = 0f;
     private float ripple = 1f;
+    private float connBurst = 1f;
     private long lastNanos = 0L;
 
     public HeroStageView(Context ctx, ThemePalette theme) {
@@ -57,23 +60,29 @@ public final class HeroStageView extends View {
         this.showParticles = showParticles;
         if (legacy) {
             ripple = 1f;
+            connBurst = 1f;
             ancBlend = (connected && !"off".equals(ancKey) && !"transparency".equals(ancKey)) ? 1f : 0f;
             transBlend = (connected && "transparency".equals(ancKey)) ? 1f : 0f;
             connBlend = connected ? 1f : 0f;
         }
+        lastNanos = 0L;
         invalidate();
     }
 
     public void setState(boolean connected, String ancKey) {
         boolean changed = !ancKey.equals(this.ancKey);
+        boolean justConnected = connected && !this.wasConnected;
         this.connected = connected;
+        this.wasConnected = connected;
         this.ancKey = ancKey;
         if (changed && !legacy) ripple = 0f;
+        if (justConnected && !legacy) connBurst = 0f;
         if (legacy) {
             ancBlend = (connected && !"off".equals(ancKey) && !"transparency".equals(ancKey)) ? 1f : 0f;
             transBlend = (connected && "transparency".equals(ancKey)) ? 1f : 0f;
             connBlend = connected ? 1f : 0f;
             ripple = 1f;
+            connBurst = 1f;
         }
         lastNanos = 0L;
         invalidate();
@@ -108,8 +117,14 @@ public final class HeroStageView extends View {
             transBlend = Math.abs(tTr - transBlend) < 0.003f ? tTr : lerp(transBlend, tTr, dt, 6.5f);
             connBlend = Math.abs(tConn - connBlend) < 0.003f ? tConn : lerp(connBlend, tConn, dt, 5.5f);
             if (ripple < 1f) ripple = Math.min(1f, ripple + dt * 1.45f);
-            boolean active = ancBlend > 0.01f || transBlend > 0.01f || (heroFloat && connected) || ripple < 1f
-                    || prevA != ancBlend || prevT != transBlend || prevC != connBlend;
+            if (connBurst < 1f) connBurst = Math.min(1f, connBurst + dt * 1.15f);
+            boolean blendMoving = prevA != ancBlend || prevT != transBlend || prevC != connBlend;
+            boolean active = ancBlend > 0.01f || transBlend > 0.01f
+                    || (heroFloat && connected)
+                    || ripple < 1f || connBurst < 1f
+                    || !connected
+                    || (connected && showParticles)
+                    || blendMoving;
             if (active) {
                 float speed = 0.95f + 0.85f * ancBlend + 0.45f * transBlend;
                 phase = (phase + dt * speed) % (float) (200.0 * Math.PI);
@@ -124,9 +139,10 @@ public final class HeroStageView extends View {
         int ag = Color.green(theme.accent);
         int ab = Color.blue(theme.accent);
 
-        // Ambient radial glow
+        // Ambient radial glow (flares briefly on fresh connection)
         float baseGlow = (theme.isLight ? 0.09f : 0.16f) * (0.45f + 0.55f * connBlend);
-        float glowA = Math.min(0.45f, baseGlow + 0.14f * ancBlend + 0.09f * transBlend);
+        float burstFlare = (!legacy && connBurst < 1f) ? 0.12f * (1f - connBurst) : 0f;
+        float glowA = Math.min(0.55f, baseGlow + 0.14f * ancBlend + 0.09f * transBlend + burstFlare);
         paint.setStyle(Paint.Style.FILL);
         paint.setPathEffect(null);
         paint.setShader(new RadialGradient(
@@ -148,11 +164,45 @@ public final class HeroStageView extends View {
         paint.setColor(ThemePalette.withAlpha(theme.fg, Math.round((0.10f + 0.06f * connBlend) * 255)));
         c.drawCircle(cx, cy, maxR - dp(6), paint);
 
+        // Disconnected radar search sweep
+        if (!legacy && connBlend < 0.85f) {
+            float scanA = (1f - connBlend) * 0.30f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            float start = (float) Math.toDegrees(phase * 1.15f) - 90f;
+            paint.setStrokeWidth(dp(2.0f));
+            paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(scanA * 255)));
+            arcRect.set(cx - maxR + dp(8), cy - maxR + dp(8), cx + maxR - dp(8), cy + maxR - dp(8));
+            c.drawArc(arcRect, start, 76f, false, paint);
+            paint.setStrokeWidth(dp(1.1f));
+            paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(scanA * 0.55f * 255)));
+            c.drawArc(arcRect, start - 110f, 42f, false, paint);
+            double head = Math.toRadians(start + 76f);
+            float hx = cx + (float) Math.cos(head) * (maxR - dp(8));
+            float hy = cy + (float) Math.sin(head) * (maxR - dp(8));
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(scanA * 2.1f * 255)));
+            c.drawCircle(hx, hy, dp(3f), paint);
+        }
+
+        // Slow counter-rotating ambient highlight arc when connected
+        if (!legacy && connBlend > 0.05f) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            float start = (float) Math.toDegrees(-phase * 0.55f);
+            paint.setStrokeWidth(dp(1.6f));
+            paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(0.34f * connBlend * 255)));
+            arcRect.set(cx - maxR + dp(6), cy - maxR + dp(6), cx + maxR - dp(6), cy + maxR - dp(6));
+            c.drawArc(arcRect, start, 96f, false, paint);
+        }
+
         // Mode-switch double-wave ripple burst
         if (!legacy && ripple < 1f) {
             float e = 1f - (float) Math.pow(1f - ripple, 3);
             float rr = maxR * (0.42f + 0.58f * e);
             float ra = (float) Math.pow(1f - ripple, 1.6) * 0.65f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.BUTT);
             paint.setStrokeWidth(dp(2.2f * (1f - 0.6f * ripple)));
             paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(ra * 255)));
             c.drawCircle(cx, cy, rr, paint);
@@ -160,23 +210,59 @@ public final class HeroStageView extends View {
                 float r2 = Math.min(1f, (ripple - 0.14f) / 0.86f);
                 float e2 = 1f - (float) Math.pow(1f - r2, 3);
                 float rr2 = maxR * (0.36f + 0.54f * e2);
-                float ra2 = (float) Math.pow(1f - r2, 1.8) * 0.42f;
+                float ra2 = (float) Math.pow(1f - r2, 1.8f) * 0.42f;
                 paint.setStrokeWidth(dp(1.4f * (1f - 0.5f * r2)));
                 paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(ra2 * 255)));
                 c.drawCircle(cx, cy, rr2, paint);
             }
         }
 
+        // Connection handshake burst (double expanding echo)
+        if (!legacy && connBurst < 1f) {
+            paint.setStyle(Paint.Style.STROKE);
+            float t = connBurst;
+            float e = 1f - (float) Math.pow(1f - t, 3);
+            paint.setStrokeWidth(dp(2.8f * (1f - 0.55f * t)));
+            paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round((float) Math.pow(1f - t, 1.7) * 0.78f * 255)));
+            c.drawCircle(cx, cy, maxR * (0.52f + 0.48f * e), paint);
+            if (t > 0.16f) {
+                float t2 = (t - 0.16f) / 0.84f;
+                float e2 = 1f - (float) Math.pow(1f - t2, 3);
+                paint.setStrokeWidth(dp(1.6f * (1f - 0.5f * t2)));
+                paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round((float) Math.pow(1f - t2, 1.8) * 0.48f * 255)));
+                c.drawCircle(cx, cy, maxR * (0.46f + 0.48f * e2), paint);
+            }
+        }
+
         // Subtle breathing aura when connected with ANC Off
         if (!legacy && connBlend > 0.05f && ancBlend < 0.2f && transBlend < 0.2f) {
             float breath = ((float) Math.sin(phase * 0.9f) + 1f) * 0.5f;
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.BUTT);
             paint.setStrokeWidth(dp(1.2f));
             paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(connBlend * (0.06f + 0.12f * breath) * 255)));
             c.drawCircle(cx, cy, maxR - dp(3f) + breath * dp(2.4f), paint);
         }
 
+        // Orbital motes circling the stage while connected
+        if (!legacy && connected && showParticles && connBlend > 0.1f) {
+            paint.setStyle(Paint.Style.FILL);
+            for (int p = 0; p < 5; p++) {
+                float dir = (p % 2 == 0) ? 1f : -1f;
+                double ang = phase * (0.34f + 0.10f * p) * dir + p * 1.2566f;
+                float pr = maxR - dp(5f + (p % 3) * 6.5f);
+                float ping = (float) (0.5f + 0.5f * Math.sin(phase * 0.9f + p * 1.7f));
+                float mx = cx + (float) Math.cos(ang) * pr;
+                float my = cy + (float) Math.sin(ang) * pr;
+                paint.setColor(ThemePalette.withAlpha(theme.accent, Math.round(connBlend * (0.18f + 0.30f * ping) * 255)));
+                c.drawCircle(mx, my, dp(1.1f + 0.7f * ping), paint);
+            }
+        }
+
         // ANC harmonic shield rings
         if (ancBlend > 0.01f) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.BUTT);
             for (int i = 0; i < 3; i++) {
                 float wave = (float) Math.sin(phase * 1.35f - i * 1.15f);
                 float r = maxR - dp(2 + i * 9f) + (legacy ? 0f : wave * dp(2.4f));
@@ -241,7 +327,7 @@ public final class HeroStageView extends View {
             paint.setAlpha(255);
         }
 
-        if (keepAnimating && getWindowVisibility() == VISIBLE) {
+        if (keepAnimating && isShown()) {
             postInvalidateOnAnimation();
         }
     }

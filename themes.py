@@ -408,6 +408,7 @@ def build_css(theme: Theme, legacy: bool = False) -> str:
     pill_active_bg = f"rgba({int(theme.accent_rgb[0]*255)}, {int(theme.accent_rgb[1]*255)}, {int(theme.accent_rgb[2]*255)}, 0.16)"
     pill_active_fg = theme.accent
     hover_subtle = "rgba(0,0,0,0.05)" if theme.is_light else "rgba(255,255,255,0.06)"
+    accent_glow = f"rgba({int(theme.accent_rgb[0]*255)}, {int(theme.accent_rgb[1]*255)}, {int(theme.accent_rgb[2]*255)}, {'0' if legacy else '0.24'})"
 
     if theme.frosted:
         win_bg = "rgba(12, 16, 24, 0.86)" if legacy else "rgba(12, 16, 24, 0.56)"
@@ -519,14 +520,16 @@ windowcontrols button:hover {{
     font-size: 11.5px;
     font-weight: 600;
     box-shadow: {block_shadow};
-    transition: background-color {ms_fast} ease, border-color {ms_fast} ease, color {ms_fast} ease;
+    transition: background-color {ms_fast} ease, border-color {ms_fast} ease, color {ms_fast} ease, box-shadow {ms_fast} ease;
 }}
 .sp-ghost-btn:hover {{
     background-color: {pill_hover};
     border-color: {theme.border_strong};
+    box-shadow: 0 0 0 3px {accent_glow};
 }}
 .sp-ghost-btn:active {{
     opacity: 0.82;
+    box-shadow: 0 0 0 1px {accent_glow};
 }}
 .sp-ghost-btn:disabled {{
     opacity: 0.42;
@@ -596,6 +599,9 @@ windowcontrols button:hover {{
     color: {theme.accent_fg};
     font-weight: 700;
 }}
+.sp-anc-pill:active {{
+    opacity: 0.82;
+}}
 .sp-anc-pill-on:hover {{
     background-color: {theme.accent};
     opacity: 0.92;
@@ -617,9 +623,11 @@ windowcontrols button:hover {{
     background-color: {pill_hover};
     color: {theme.fg};
     border-color: {theme.border_strong};
+    box-shadow: 0 0 0 3px {accent_glow};
 }}
 .sp-chip:active {{
     opacity: 0.82;
+    box-shadow: 0 0 0 1px {accent_glow};
 }}
 .sp-chip-on {{
     background-color: {pill_active_bg};
@@ -657,6 +665,10 @@ windowcontrols button:hover {{
 }}
 .sp-tab:hover {{
     color: {theme.fg};
+    background-color: {hover_subtle};
+}}
+.sp-tab:active {{
+    opacity: 0.78;
 }}
 .sp-tab-on {{
     color: {theme.fg};
@@ -678,9 +690,11 @@ windowcontrols button:hover {{
     background-color: {pill_hover};
     border-color: {theme.border_strong};
     color: {theme.fg};
+    box-shadow: 0 0 0 3px {accent_glow};
 }}
 .sp-codec-btn:active {{
     opacity: 0.85;
+    box-shadow: 0 0 0 1px {accent_glow};
 }}
 .sp-codec-btn-on {{
     background-color: {theme.accent};
@@ -706,6 +720,10 @@ windowcontrols button:hover {{
 .sp-theme-card:hover {{
     background-color: {pill_hover};
     border-color: {theme.border_strong};
+    box-shadow: 0 0 0 3px {accent_glow};
+}}
+.sp-theme-card:active {{
+    opacity: 0.84;
 }}
 .sp-theme-card-on {{
     border-color: {theme.accent};
@@ -785,6 +803,11 @@ switch:checked slider {{
 .sp-big-btn:hover {{
     background-color: {pill_hover};
     border-color: {theme.border_strong};
+    box-shadow: 0 0 0 3px {accent_glow};
+}}
+.sp-big-btn:active {{
+    opacity: 0.84;
+    box-shadow: 0 0 0 1px {accent_glow};
 }}
 .sp-big-btn-on {{
     background-color: {theme.accent};
@@ -800,6 +823,15 @@ dropdown button {{
     padding: 5px 12px;
     font-size: 12px;
     box-shadow: {block_shadow};
+    transition: background-color {ms_fast} ease, border-color {ms_fast} ease, box-shadow {ms_fast} ease;
+}}
+dropdown button:hover {{
+    background-color: {pill_hover};
+    border-color: {theme.border_strong};
+    box-shadow: 0 0 0 3px {accent_glow};
+}}
+dropdown button:active {{
+    opacity: 0.84;
 }}
 .sp-console {{
     font-family: "Maple Mono NF", "JetBrains Mono", "Adwaita Mono", "Fira Code", "Noto Sans Mono", "DejaVu Sans Mono", monospace;

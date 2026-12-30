@@ -223,6 +223,8 @@ class HeadphoneStage(Gtk.DrawingArea):
         self._trans_blend = 0.0
         self._conn_blend = 0.0
         self._ripple = 1.0
+        self._conn_burst = 1.0
+        self._was_connected = False
         self._hero = _load_hero_surface(int(size * 0.85))
         self.set_draw_func(self._draw)
 
@@ -237,6 +239,7 @@ class HeadphoneStage(Gtk.DrawingArea):
         self.show_particles = particles
         if legacy:
             self._ripple = 1.0
+            self._conn_burst = 1.0
             self._anc_blend = 1.0 if (self.connected and self.anc_key not in ("off", "transparency")) else 0.0
             self._trans_blend = 1.0 if (self.connected and self.anc_key == "transparency") else 0.0
             self._conn_blend = 1.0 if self.connected else 0.0
@@ -244,15 +247,20 @@ class HeadphoneStage(Gtk.DrawingArea):
 
     def set_state(self, connected: bool, anc_key: str) -> None:
         changed = (anc_key != self.anc_key)
+        just_connected = connected and not self._was_connected
         self.connected = connected
+        self._was_connected = connected
         self.anc_key = anc_key
         if changed and not self.legacy:
             self._ripple = 0.0  # Trigger smooth expanding pulse burst!
+        if just_connected and not self.legacy:
+            self._conn_burst = 0.0  # Connection handshake echo burst
         if self.legacy:
             self._anc_blend = 1.0 if (connected and anc_key not in ("off", "transparency")) else 0.0
             self._trans_blend = 1.0 if (connected and anc_key == "transparency") else 0.0
             self._conn_blend = 1.0 if connected else 0.0
             self._ripple = 1.0
+            self._conn_burst = 1.0
         self.queue_draw()
 
     def advance(self, dt: float) -> bool:
@@ -274,19 +282,24 @@ class HeadphoneStage(Gtk.DrawingArea):
             or self._conn_blend != prev_conn
         )
         rippling = self._ripple < 1.0
+        bursting = self._conn_burst < 1.0
         continuously_animating = (
             self._anc_blend > 0.01
             or self._trans_blend > 0.01
             or (self.hero_float and self.connected)
+            or not self.connected
+            or (self.connected and self.show_particles)
         )
 
-        if not (blending or rippling or continuously_animating):
+        if not (blending or rippling or bursting or continuously_animating):
             return False
 
         speed = 0.95 + 0.85 * self._anc_blend + 0.45 * self._trans_blend
         self._phase = (self._phase + dt * speed * (0.7 + 0.3 * self.intensity)) % (200 * math.pi)
         if rippling:
             self._ripple = min(1.0, self._ripple + dt * 1.45)
+        if bursting:
+            self._conn_burst = min(1.0, self._conn_burst + dt * 1.15)
 
         self.queue_draw()
         return True
@@ -297,9 +310,10 @@ class HeadphoneStage(Gtk.DrawingArea):
         ar, ag, ab = self.theme.accent_rgb
         fr, fg, fb = self.theme.fg_rgb
 
-        # Ambient radial spotlight glow (scales smoothly with active ANC!)
+        # Ambient radial spotlight glow (scales smoothly with active ANC + connect flare)
         base_glow = (0.14 if not self.theme.is_light else 0.08) * (0.45 + 0.55 * self._conn_blend)
-        glow_a = base_glow + 0.14 * self._anc_blend + 0.09 * self._trans_blend
+        burst_flare = 0.12 * (1.0 - self._conn_burst) if (not self.legacy and self._conn_burst < 1.0) else 0.0
+        glow_a = min(0.55, base_glow + 0.14 * self._anc_blend + 0.09 * self._trans_blend + burst_flare)
         glow = cairo.RadialGradient(cx, cy, max_r * 0.08, cx, cy, max_r * 0.98)
         glow.add_color_stop_rgba(0.0, ar, ag, ab, glow_a)
         glow.add_color_stop_rgba(0.55, ar, ag, ab, glow_a * 0.32)
@@ -313,6 +327,62 @@ class HeadphoneStage(Gtk.DrawingArea):
         ctx.set_source_rgba(fr, fg, fb, 0.10 + 0.06 * self._conn_blend)
         ctx.arc(cx, cy, max_r - 6, 0, 2 * math.pi)
         ctx.stroke()
+
+        # Disconnected radar search sweep
+        if not self.legacy and self._conn_blend < 0.85:
+            scan_a = (1.0 - self._conn_blend) * 0.30 * self.intensity
+            ctx.set_line_width(2.0)
+            ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+            start = self._phase * 1.15 - math.pi / 2
+            ctx.set_source_rgba(ar, ag, ab, min(0.45, scan_a))
+            ctx.arc(cx, cy, max_r - 8, start, start + math.radians(76))
+            ctx.stroke()
+            ctx.set_line_width(1.1)
+            ctx.set_source_rgba(ar, ag, ab, min(0.30, scan_a * 0.55))
+            ctx.arc(cx, cy, max_r - 8, start - math.radians(110), start - math.radians(68))
+            ctx.stroke()
+            hx = cx + math.cos(start + math.radians(76)) * (max_r - 8)
+            hy = cy + math.sin(start + math.radians(76)) * (max_r - 8)
+            ctx.set_source_rgba(ar, ag, ab, min(0.9, scan_a * 2.1))
+            ctx.arc(hx, hy, 3.0, 0, 2 * math.pi)
+            ctx.fill()
+
+        # Slow counter-rotating ambient highlight arc when connected
+        if not self.legacy and self._conn_blend > 0.05:
+            ctx.set_line_width(1.6)
+            ctx.set_line_cap(cairo.LINE_CAP_ROUND)
+            ctx.set_source_rgba(ar, ag, ab, 0.34 * self._conn_blend)
+            ctx.arc(cx, cy, max_r - 6, -self._phase * 0.55, -self._phase * 0.55 + math.radians(96))
+            ctx.stroke()
+
+        # Connection handshake burst (double expanding echo)
+        if not self.legacy and self._conn_burst < 1.0:
+            t = self._conn_burst
+            e = 1.0 - (1.0 - t) ** 3
+            ctx.set_line_width(2.8 * (1.0 - 0.55 * t))
+            ctx.set_source_rgba(ar, ag, ab, (1.0 - t) ** 1.7 * 0.78)
+            ctx.arc(cx, cy, max_r * (0.52 + 0.48 * e), 0, 2 * math.pi)
+            ctx.stroke()
+            if t > 0.16:
+                t2 = (t - 0.16) / 0.84
+                e2 = 1.0 - (1.0 - t2) ** 3
+                ctx.set_line_width(1.6 * (1.0 - 0.5 * t2))
+                ctx.set_source_rgba(ar, ag, ab, (1.0 - t2) ** 1.8 * 0.48)
+                ctx.arc(cx, cy, max_r * (0.46 + 0.48 * e2), 0, 2 * math.pi)
+                ctx.stroke()
+
+        # Orbital motes circling the stage while connected
+        if not self.legacy and self.connected and self.show_particles and self._conn_blend > 0.1:
+            for p in range(5):
+                direction = 1.0 if p % 2 == 0 else -1.0
+                ang = self._phase * (0.34 + 0.10 * p) * direction + p * 1.2566
+                pr = max_r - 5 - (p % 3) * 6.5
+                ping = 0.5 + 0.5 * math.sin(self._phase * 0.9 + p * 1.7)
+                px = cx + math.cos(ang) * pr
+                py = cy + math.sin(ang) * pr
+                ctx.set_source_rgba(ar, ag, ab, self._conn_blend * (0.18 + 0.30 * ping))
+                ctx.arc(px, py, 1.1 + 0.7 * ping, 0, 2 * math.pi)
+                ctx.fill()
 
         # Mode-change double-wave expanding ripple burst
         if not self.legacy and self._ripple < 1.0:
@@ -407,7 +477,8 @@ class HeadphoneStage(Gtk.DrawingArea):
 
 
 class BatteryRing(Gtk.DrawingArea):
-    """Smooth arc-interpolated circular battery gauge with charging pulse."""
+    """Smooth arc-interpolated circular battery gauge with tick ring, arc head glow,
+    charging comet sweep and low-battery tint."""
 
     def __init__(self, size: int = 56, theme: themes.Theme = themes.THEMES[0]) -> None:
         super().__init__()
@@ -416,22 +487,39 @@ class BatteryRing(Gtk.DrawingArea):
         self.theme = theme
         self.pct: int | None = None
         self.charging = False
+        self.legacy = False
         self._display_pct = 0.0
         self._pulse = 0.0
+        self._comet = 0.0
         self.set_draw_func(self._draw)
 
     def set_theme(self, theme: themes.Theme) -> None:
         self.theme = theme
         self.queue_draw()
 
+    def set_legacy(self, legacy: bool) -> None:
+        self.legacy = legacy
+        if legacy:
+            if self.pct is not None:
+                self._display_pct = float(self.pct)
+            self._pulse = 0.0
+            self._comet = 0.0
+        self.queue_draw()
+
     def set_battery(self, pct: int | None, charging: bool = False, legacy: bool = False) -> None:
         self.pct = pct
         self.charging = charging
-        if legacy and pct is not None:
-            self._display_pct = float(pct)
+        self.legacy = legacy
+        if legacy:
+            if pct is not None:
+                self._display_pct = float(pct)
+            self._pulse = 0.0
+            self._comet = 0.0
         self.queue_draw()
 
     def advance(self, dt: float) -> None:
+        if self.legacy:
+            return
         target = float(self.pct) if self.pct is not None else 0.0
         dirty = False
         if abs(self._display_pct - target) > 0.08:
@@ -439,6 +527,7 @@ class BatteryRing(Gtk.DrawingArea):
             dirty = True
         if self.charging:
             self._pulse = (self._pulse + dt * 3.0) % (2 * math.pi)
+            self._comet = (self._comet + dt * 1.55) % (2 * math.pi)
             dirty = True
         if dirty:
             self.queue_draw()
@@ -447,17 +536,56 @@ class BatteryRing(Gtk.DrawingArea):
         cx, cy, r = w / 2, h / 2, min(w, h) / 2 - 4
         ar, ag, ab = self.theme.accent_rgb
         fr, fg, fb = self.theme.fg_rgb
+        # Faint 24-tick outer ring (every 6th longer)
+        for i in range(24):
+            a = math.radians(i * 15.0 - 90.0)
+            r1 = r + 1.6
+            r0 = r1 - (3.0 if i % 6 == 0 else 1.5)
+            ctx.set_line_width(0.9)
+            ctx.set_source_rgba(fr, fg, fb, 0.17 if i % 6 == 0 else 0.09)
+            ctx.move_to(cx + math.cos(a) * r0, cy + math.sin(a) * r0)
+            ctx.line_to(cx + math.cos(a) * r1, cy + math.sin(a) * r1)
+            ctx.stroke()
         ctx.set_line_width(2.6)
         ctx.set_line_cap(cairo.LINE_CAP_ROUND)
         ctx.set_source_rgba(fr, fg, fb, 0.11)
         ctx.arc(cx, cy, r, 0, 2 * math.pi)
         ctx.stroke()
         if self.pct is not None:
+            arc_r, arc_g, arc_b = ar, ag, ab
+            if not self.charging and self.pct <= 15:
+                arc_r, arc_g, arc_b = 1.0, 0.35, 0.37
+            elif not self.charging and self.pct <= 30:
+                arc_r, arc_g, arc_b = 1.0, 0.69, 0.13
             frac = max(0.0, min(1.0, self._display_pct / 100.0))
-            alpha = 0.72 + 0.28 * math.sin(self._pulse) if self.charging else 1.0
-            ctx.set_source_rgba(ar, ag, ab, alpha)
+            alpha = (0.72 + 0.28 * math.sin(self._pulse)) if (self.charging and not self.legacy) else 1.0
+            ctx.set_source_rgba(arc_r, arc_g, arc_b, alpha)
             ctx.arc(cx, cy, r, -math.pi / 2, -math.pi / 2 + 2 * math.pi * frac)
             ctx.stroke()
+            if not self.legacy and frac > 0.01:
+                end = -math.pi / 2 + 2 * math.pi * frac
+                hx = cx + math.cos(end) * r
+                hy = cy + math.sin(end) * r
+                halo = cairo.RadialGradient(hx, hy, 0, hx, hy, 5.5)
+                halo.add_color_stop_rgba(0.0, arc_r, arc_g, arc_b, 0.66)
+                halo.add_color_stop_rgba(0.5, arc_r, arc_g, arc_b, 0.22)
+                halo.add_color_stop_rgba(1.0, arc_r, arc_g, arc_b, 0.0)
+                ctx.set_source(halo)
+                ctx.arc(hx, hy, 5.5, 0, 2 * math.pi)
+                ctx.fill()
+                ctx.set_source_rgba(arc_r, arc_g, arc_b, 1.0)
+                ctx.arc(hx, hy, 1.9, 0, 2 * math.pi)
+                ctx.fill()
+            if not self.legacy and self.charging:
+                deg = math.degrees(self._comet)
+                ctx.set_line_width(2.6)
+                ctx.set_source_rgba(fr, fg, fb, 0.58)
+                ctx.arc(cx, cy, r, math.radians(deg), math.radians(deg + 46))
+                ctx.stroke()
+                ctx.set_line_width(1.6)
+                ctx.set_source_rgba(ar, ag, ab, 0.82)
+                ctx.arc(cx, cy, r, math.radians(deg + 22), math.radians(deg + 48))
+                ctx.stroke()
         txt = f"⚡{self.pct}" if (self.charging and self.pct is not None) else (f"{self.pct}%" if self.pct is not None else "--")
         ctx.select_font_face("Maple Mono NF", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
         ctx.set_font_size(10.5)
@@ -468,7 +596,8 @@ class BatteryRing(Gtk.DrawingArea):
 
 
 class EqCurveGraph(Gtk.DrawingArea):
-    """Smooth spring-interpolated Cairo EQ response curve with optional Harman overlay."""
+    """Smooth spring-interpolated Cairo EQ response curve with optional Harman overlay,
+    flowing signal pulse, breathing nodes and live transition halos."""
 
     def __init__(self, theme: themes.Theme = themes.THEMES[0]) -> None:
         super().__init__()
@@ -476,6 +605,8 @@ class EqCurveGraph(Gtk.DrawingArea):
         self.set_hexpand(True)
         self.theme = theme
         self.harman_overlay = True
+        self.legacy = False
+        self._phase = 0.0
         self._target = [0.0] * 10
         self._display = [0.0] * 10
         self.set_draw_func(self._draw)
@@ -488,24 +619,47 @@ class EqCurveGraph(Gtk.DrawingArea):
         self.harman_overlay = on
         self.queue_draw()
 
+    def set_legacy(self, legacy: bool) -> None:
+        self.legacy = legacy
+        if legacy:
+            self._display = list(self._target)
+        self.queue_draw()
+
     def set_gains(self, gains: list[float], instant: bool = False) -> None:
         self._target = list(gains)
         if instant:
+            self.legacy = True
             self._display = list(gains)
+        elif self.legacy:
+            self.legacy = False
         self.queue_draw()
 
     def advance(self, dt: float) -> bool:
-        moved = False
+        if self.legacy:
+            return False
+        self._phase = (self._phase + dt * 0.85) % (2 * math.pi)
         for i in range(10):
             diff = self._target[i] - self._display[i]
             if abs(diff) > 0.01:
                 self._display[i] = _lerp(self._display[i], self._target[i], dt, 13.0)
-                moved = True
             else:
                 self._display[i] = self._target[i]
-        if moved:
-            self.queue_draw()
-        return moved
+        self.queue_draw()
+        return True
+
+    def _point_on_curve(self, u: float, pad_x: float, gw: float, mid_y: float, gh: float) -> tuple[float, float]:
+        seg = max(0.0, min(8.9999, u * 9.0))
+        i = int(seg)
+        t = seg - i
+        x0 = pad_x + (i / 9.0) * gw
+        x1 = pad_x + ((i + 1) / 9.0) * gw
+        mx = (x0 + x1) / 2
+        y0 = mid_y - (self._display[i] / 8.0) * (gh / 2)
+        y1 = mid_y - (self._display[i + 1] / 8.0) * (gh / 2)
+        u1 = 1.0 - t
+        x = u1 * u1 * u1 * x0 + 3 * u1 * u1 * t * mx + 3 * u1 * t * t * mx + t * t * t * x1
+        y = u1 * u1 * u1 * y0 + 3 * u1 * u1 * t * y0 + 3 * u1 * t * t * y1 + t * t * t * y1
+        return x, y
 
     def _draw(self, _area, ctx: cairo.Context, w: int, h: int) -> None:
         pad_x, pad_y = 18.0, 14.0
@@ -518,6 +672,15 @@ class EqCurveGraph(Gtk.DrawingArea):
         def pt(idx: int, db: float) -> tuple[float, float]:
             return pad_x + (idx / 9.0) * gw, mid_y - (max(-8.0, min(8.0, db)) / 8.0) * (gh / 2)
 
+        # Vertical band guides
+        for i in range(10):
+            x = pad_x + (i / 9.0) * gw
+            ctx.set_line_width(0.8)
+            ctx.set_source_rgba(fr, fg, fb, 0.06 if 0 < i < 9 else 0.11)
+            ctx.move_to(x, pad_y)
+            ctx.line_to(x, h - pad_y)
+            ctx.stroke()
+
         for db, alpha in [(8, 0.06), (0, 0.14), (-8, 0.06)]:
             _, y = pt(0, db)
             ctx.set_line_width(1.0)
@@ -528,7 +691,7 @@ class EqCurveGraph(Gtk.DrawingArea):
 
         if self.harman_overlay:
             harman = ble_ctrl.HW_EQ_PRESETS["Harman"]
-            ctx.set_dash([3.0, 5.0])
+            ctx.set_dash([3.0, 5.0], -self._phase * 3.0 if not self.legacy else 0.0)
             ctx.set_line_width(1.0)
             ctx.set_source_rgba(fr, fg, fb, 0.24)
             hp = [pt(i, harman[i]) for i in range(10)]
@@ -554,9 +717,10 @@ class EqCurveGraph(Gtk.DrawingArea):
         ctx.set_source(grad)
         ctx.fill()
 
-        # Soft glowing halo under the live EQ curve
+        # Soft glowing halo under the live EQ curve (breathes gently)
+        glow_pulse = 1.0 if self.legacy else (0.82 + 0.18 * math.sin(self._phase * 2.0))
         ctx.set_line_width(6.0)
-        ctx.set_source_rgba(ar, ag, ab, 0.16)
+        ctx.set_source_rgba(ar, ag, ab, 0.16 * glow_pulse)
         ctx.move_to(*pts[0])
         for i in range(9):
             mx = (pts[i][0] + pts[i + 1][0]) / 2
@@ -571,7 +735,37 @@ class EqCurveGraph(Gtk.DrawingArea):
             ctx.curve_to(mx, pts[i][1], mx, pts[i + 1][1], *pts[i + 1])
         ctx.stroke()
 
-        for x, y in pts:
+        # Flowing signal pulse travelling along the curve
+        if not self.legacy:
+            u = (self._phase / (2 * math.pi)) % 1.0
+            px, py = self._point_on_curve(u, pad_x, gw, mid_y, gh)
+            halo = cairo.RadialGradient(px, py, 0, px, py, 11.0)
+            halo.add_color_stop_rgba(0.0, ar, ag, ab, 0.66)
+            halo.add_color_stop_rgba(0.45, ar, ag, ab, 0.18)
+            halo.add_color_stop_rgba(1.0, ar, ag, ab, 0.0)
+            ctx.set_source(halo)
+            ctx.arc(px, py, 11.0, 0, 2 * math.pi)
+            ctx.fill()
+            ctx.set_source_rgba(ar, ag, ab, 1.0)
+            ctx.arc(px, py, 2.4, 0, 2 * math.pi)
+            ctx.fill()
+            ctx.set_source_rgba(fr, fg, fb, 0.92)
+            ctx.arc(px, py, 1.1, 0, 2 * math.pi)
+            ctx.fill()
+
+        for i, (x, y) in enumerate(pts):
+            if not self.legacy:
+                breath = 0.5 + 0.5 * math.sin(self._phase * 1.6 + i * 0.55)
+                ctx.set_source_rgba(ar, ag, ab, 0.10 + 0.12 * breath)
+                ctx.arc(x, y, 4.4 + 1.4 * breath, 0, 2 * math.pi)
+                ctx.fill()
+                diff = abs(self._target[i] - self._display[i])
+                if diff > 0.05:
+                    ring = min(1.0, diff / 2.5)
+                    ctx.set_line_width(1.2)
+                    ctx.set_source_rgba(ar, ag, ab, 0.62 * ring)
+                    ctx.arc(x, y, 6.0 + 5.0 * ring, 0, 2 * math.pi)
+                    ctx.stroke()
             ctx.set_source_rgb(br, bg, bb)
             ctx.arc(x, y, 4.4, 0, 2 * math.pi)
             ctx.fill()
@@ -790,7 +984,9 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
                 particles=bool(self.settings["particles"]),
             )
         self.bat_ring.set_theme(self.theme)
+        self.bat_ring.set_legacy(legacy)
         self.eq_graph.set_theme(self.theme)
+        self.eq_graph.set_legacy(legacy)
         self.eq_graph.set_harman(bool(self.settings["harman_overlay"]))
         if legacy:
             bat = self.ble_state.battery if self.ble_state.battery is not None else self.snap.battery

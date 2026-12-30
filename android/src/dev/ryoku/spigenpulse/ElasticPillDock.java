@@ -99,6 +99,13 @@ public final class ElasticPillDock extends FrameLayout {
         b.setOnClickListener(new OnClickListener() {
             @Override
             public void onClick(View v) {
+                if (!legacy) {
+                    b.animate().cancel();
+                    b.setScaleX(0.93f);
+                    b.setScaleY(0.93f);
+                    b.animate().scaleX(1f).scaleY(1f).setDuration(230)
+                            .setInterpolator(new OvershootInterpolator(2.6f)).start();
+                }
                 if (listener != null) listener.onSelected(key, b);
             }
         });
@@ -110,11 +117,33 @@ public final class ElasticPillDock extends FrameLayout {
 
     public void setLegacy(boolean legacy) {
         this.legacy = legacy;
+        if (legacy) {
+            if (slideAnim != null) {
+                slideAnim.cancel();
+                slideAnim = null;
+            }
+            for (Button b : buttons) {
+                b.animate().cancel();
+                b.setScaleX(1f);
+                b.setScaleY(1f);
+            }
+            if (!selectedKey.isEmpty() && thumbPlaced) {
+                Button b = getButton(selectedKey);
+                if (b != null && b.getWidth() > 0 && row.getHeight() > 0) placeThumb(b, false);
+            }
+        }
     }
 
     public void setItemsEnabled(boolean enabled) {
         for (Button b : buttons) b.setEnabled(enabled);
-        setAlpha(enabled ? 1f : 0.62f);
+        float target = enabled ? 1f : 0.62f;
+        if (Math.abs(getAlpha() - target) > 0.01f) {
+            if (legacy) setAlpha(target);
+            else {
+                animate().cancel();
+                animate().alpha(target).setDuration(190).start();
+            }
+        }
     }
 
     public Button getButton(String key) {
@@ -147,6 +176,7 @@ public final class ElasticPillDock extends FrameLayout {
 
     private void placeThumb(Button target, boolean animate) {
         if (target.getWidth() <= 0 || row.getHeight() <= 0) return;
+        if (legacy) animate = false;
         final float targetX = target.getLeft();
         final float targetW = target.getWidth();
         final int targetH = row.getHeight();

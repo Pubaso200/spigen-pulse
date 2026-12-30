@@ -25,6 +25,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.view.animation.OvershootInterpolator;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
@@ -88,6 +89,10 @@ public final class MainActivity extends Activity implements BleController.Listen
     private ElasticPillDock ancDock;
     private LinearLayout ancCardRef;
     private String lastAncTopGroup = "off";
+    private String lastHeaderStatus = "";
+    private String lastHomeStatus = "";
+    private String lastCodecStatus = "";
+    private boolean lastConnForMotion = false;
 
     // Home views
     private HeroStageView heroStage;
@@ -300,6 +305,8 @@ public final class MainActivity extends Activity implements BleController.Listen
             public void onClick(View v) {
                 if (!legacyMode) {
                     v.animate().cancel();
+                    v.setScaleX(1f);
+                    v.setScaleY(1f);
                     v.setRotation(0f);
                     v.animate().rotation(360f).setDuration(480)
                             .setInterpolator(new OvershootInterpolator(1.2f)).start();
@@ -659,13 +666,14 @@ public final class MainActivity extends Activity implements BleController.Listen
 
         addCard(col, codecCard, 12);
 
-        animateHomeEntrance(col);
+        if ("home".equals(activeTab)) animateHomeEntrance(col);
         return col;
     }
 
     private void renderCodecState(final A2dpCodecController.CodecState st) {
         if (st == null || codecStatusLbl == null) return;
-        codecStatusLbl.setText(st.statusLine);
+        animateStatusText(codecStatusLbl, st.statusLine, lastCodecStatus, false);
+        lastCodecStatus = st.statusLine == null ? "" : st.statusLine;
         boolean isError = st.error != null && !st.error.isEmpty();
         codecStatusLbl.setTextColor(isError ? 0xFFE5484D : theme.fgMuted);
 
@@ -932,6 +940,7 @@ public final class MainActivity extends Activity implements BleController.Listen
                 b.setPadding(dp(4), dp(11), dp(4), dp(11));
                 b.setMinHeight(0);
                 b.setMinimumHeight(0);
+                installPressElastic(b);
                 b.setOnClickListener(new View.OnClickListener() {
                     @Override
                     public void onClick(View v) {
@@ -987,12 +996,20 @@ public final class MainActivity extends Activity implements BleController.Listen
             public void onCheckedChanged(android.widget.CompoundButton b, boolean checked) {
                 legacyMode = checked;
                 savePrefs();
+                if (legacyMode) freezeMotion(root);
                 if (navDock != null) navDock.setLegacy(legacyMode);
                 if (ancDock != null) ancDock.setLegacy(legacyMode);
+                if (codecDock != null) codecDock.setLegacy(legacyMode);
                 if (ancCardRef != null) applyAncLayoutTransition(ancCardRef);
-                heroStage.setOptions(legacyMode, heroFloat, showParticles);
-                sHeroStage.setOptions(legacyMode, heroFloat, showParticles);
+                if (heroStage != null) heroStage.setOptions(legacyMode, heroFloat, showParticles);
+                if (sHeroStage != null) sHeroStage.setOptions(legacyMode, heroFloat, showParticles);
+                if (eqView != null) eqView.setGains(bleState.eqGains, legacyMode);
+                if (batRing != null) batRing.setBattery(bleState.battery, bleState.charging, legacyMode);
+                lastHeaderStatus = "";
+                lastHomeStatus = "";
+                lastCodecStatus = "";
                 syncStateToUi();
+                if (codecController != null) renderCodecState(codecController.getState());
             }
         }));
         pc.addView(hairline());
@@ -1038,8 +1055,26 @@ public final class MainActivity extends Activity implements BleController.Listen
             @Override
             public void onClick(View v) {
                 diagExpanded = !diagExpanded;
-                diagBody.setVisibility(diagExpanded ? View.VISIBLE : View.GONE);
                 diagToggleBtn.setText(diagExpanded ? "Hide" : "Show");
+                diagBody.animate().cancel();
+                if (legacyMode) {
+                    diagBody.setAlpha(1f);
+                    diagBody.setTranslationY(0f);
+                    diagBody.setVisibility(diagExpanded ? View.VISIBLE : View.GONE);
+                } else if (diagExpanded) {
+                    diagBody.setVisibility(View.VISIBLE);
+                    diagBody.setAlpha(0f);
+                    diagBody.setTranslationY(-dp(10));
+                    diagBody.animate().alpha(1f).translationY(0f).setDuration(260)
+                            .setInterpolator(new DecelerateInterpolator(1.7f)).start();
+                } else {
+                    diagBody.animate().alpha(0f).translationY(-dp(8)).setDuration(170)
+                            .withEndAction(new Runnable() {
+                                @Override public void run() {
+                                    if (!diagExpanded) diagBody.setVisibility(View.GONE);
+                                }
+                            }).start();
+                }
             }
         });
         dHdr.addView(diagToggleBtn);
@@ -1217,22 +1252,30 @@ public final class MainActivity extends Activity implements BleController.Listen
         syncing = true;
         try {
             RcspCodec.BleState st = bleState;
+            boolean connChanged = st.connected != lastConnForMotion;
+            lastConnForMotion = st.connected;
+            String headerText;
+            String homeText;
             if (st.connected) {
                 String batPart = st.battery >= 0 ? (" · " + st.battery + "%" + (st.charging ? " ⚡" : "")) : "";
-                headerStatus.setText("● Connected" + batPart);
+                headerText = "● Connected" + batPart;
                 headerStatus.setTextColor(theme.accent);
-                homeStatus.setText((st.firmware.isEmpty() ? "Hardware ready" : "Firmware " + st.firmware) + batPart);
+                homeText = (st.firmware.isEmpty() ? "Hardware ready" : "Firmware " + st.firmware) + batPart;
                 connBtn.setText("Disconnect");
                 sConnBtn.setText("Disconnect");
                 sTitle.setText("Connected");
             } else {
-                headerStatus.setText("○ " + st.statusText);
+                headerText = "○ " + st.statusText;
                 headerStatus.setTextColor(theme.fgMuted);
-                homeStatus.setText(st.statusText);
+                homeText = st.statusText;
                 connBtn.setText("Connect");
                 sConnBtn.setText("Connect");
                 sTitle.setText("Headphones Ready");
             }
+            animateStatusText(headerStatus, headerText, lastHeaderStatus, connChanged);
+            animateStatusText(homeStatus, homeText, lastHomeStatus, false);
+            lastHeaderStatus = headerText;
+            lastHomeStatus = homeText;
             sSub.setText(st.battery >= 0 ? "Battery: " + st.battery + "%" + (st.charging ? " (Charging)" : "") : st.statusText);
 
             batRing.setBattery(st.battery, st.charging, legacyMode);
@@ -1383,6 +1426,7 @@ public final class MainActivity extends Activity implements BleController.Listen
                             .setDuration(330)
                             .setInterpolator(new OvershootInterpolator(1.18f))
                             .start();
+                    animateTabChildren(p, newIdx >= oldIdx ? 1f : -1f);
                 } else {
                     p.setAlpha(1f);
                     p.setTranslationX(0f);
@@ -1414,20 +1458,115 @@ public final class MainActivity extends Activity implements BleController.Listen
                 .start();
     }
 
-    private void animateHomeEntrance(LinearLayout col) {
-        if (legacyMode || col == null) return;
-        int n = col.getChildCount();
+    /** Crossfades a status label when its text changes (instant under Legacy Mode). */
+    private void animateStatusText(TextView tv, String newText, String oldText, boolean pop) {
+        if (tv == null) return;
+        String next = newText == null ? "" : newText;
+        String prev = oldText == null ? "" : oldText;
+        tv.setText(next);
+        if (legacyMode || next.equals(prev)) return;
+        tv.animate().cancel();
+        tv.setAlpha(0.25f);
+        tv.setTranslationY(dp(4));
+        if (pop) {
+            tv.setScaleX(0.90f);
+            tv.setScaleY(0.90f);
+        } else {
+            tv.setScaleX(1f);
+            tv.setScaleY(1f);
+        }
+        tv.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+                .setDuration(310)
+                .setInterpolator(new OvershootInterpolator(pop ? 2.0f : 1.3f))
+                .start();
+    }
+
+    /** Tactile press elastic for any button: squishes on touch-down, springs back on release. */
+    private void installPressElastic(final View v) {
+        if (v == null) return;
+        v.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View view, MotionEvent ev) {
+                if (legacyMode) return false;
+                switch (ev.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        view.animate().cancel();
+                        view.animate().scaleX(0.945f).scaleY(0.945f).setDuration(110).start();
+                        break;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        view.animate().cancel();
+                        view.animate().scaleX(1f).scaleY(1f).setDuration(270)
+                                .setInterpolator(new OvershootInterpolator(2.4f)).start();
+                        break;
+                    default:
+                        break;
+                }
+                return false;
+            }
+        });
+    }
+
+    private ViewGroup panelContent(View panel) {
+        if (panel instanceof ScrollView) {
+            ViewGroup sv = (ViewGroup) panel;
+            if (sv.getChildCount() > 0 && sv.getChildAt(0) instanceof ViewGroup) {
+                return (ViewGroup) sv.getChildAt(0);
+            }
+            return null;
+        }
+        return panel instanceof ViewGroup ? (ViewGroup) panel : null;
+    }
+
+    private void staggerChildren(ViewGroup vg, long baseDelayMs, float dir) {
+        if (legacyMode || vg == null) return;
+        int n = vg.getChildCount();
         for (int i = 0; i < n; i++) {
-            View child = col.getChildAt(i);
+            View child = vg.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) continue;
+            child.animate().cancel();
             child.setAlpha(0f);
-            child.setTranslationY(dp(14));
+            child.setTranslationY(dp(16));
+            child.setTranslationX(dir * dp(12));
+            child.setScaleX(0.985f);
+            child.setScaleY(0.985f);
             child.animate()
                     .alpha(1f)
                     .translationY(0f)
-                    .setStartDelay(i * 42L)
-                    .setDuration(300)
-                    .setInterpolator(new OvershootInterpolator(1.05f))
+                    .translationX(0f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setStartDelay(baseDelayMs + Math.min(i, 8) * 36L)
+                    .setDuration(340)
+                    .setInterpolator(new DecelerateInterpolator(1.9f))
                     .start();
+        }
+    }
+
+    private void animateTabChildren(View panel, float dir) {
+        if (legacyMode) return;
+        ViewGroup content = panelContent(panel);
+        if (content != null) staggerChildren(content, 28L, dir);
+    }
+
+    private void animateHomeEntrance(LinearLayout col) {
+        if (legacyMode || col == null) return;
+        staggerChildren(col, 0L, 0f);
+    }
+
+    /** Cancels every active animator and snaps all transient transforms to rest. */
+    private void freezeMotion(View v) {
+        if (v == null) return;
+        v.animate().cancel();
+        v.setAlpha(1f);
+        v.setTranslationX(0f);
+        v.setTranslationY(0f);
+        v.setScaleX(1f);
+        v.setScaleY(1f);
+        v.setRotation(0f);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) freezeMotion(g.getChildAt(i));
         }
     }
 
@@ -1649,6 +1788,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         b.setMinHeight(0);
         b.setMinimumHeight(0);
         b.setBackground(roundRect(theme.pillBg, 999, theme.border, 1));
+        installPressElastic(b);
         b.setOnClickListener(l);
         return b;
     }
@@ -1690,6 +1830,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         b.setGravity(Gravity.CENTER);
         b.setPadding(dp(10), dp(16), dp(10), dp(16));
         b.setBackground(roundRect(theme.block, 18, theme.border, 1));
+        installPressElastic(b);
         b.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {

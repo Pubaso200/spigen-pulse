@@ -36,8 +36,11 @@
   let transBlend = 0;
   let connBlend = 0;
   let ripple = 1;
+  let connBurst = 1;
+  let prevConnected = null;
   let batDisplay = 0;
   let batPulse = 0;
+  let batComet = 0;
   const eqTarget = new Array(10).fill(0);
   const eqDisplay = new Array(10).fill(0);
   let lastFrameMs = 0;
@@ -222,6 +225,9 @@
 
     if (ble.anc_key !== lastAncKey && !legacy) ripple = 0;
     lastAncKey = ble.anc_key;
+    const justConnected = ble.connected && prevConnected === false;
+    prevConnected = ble.connected;
+    if (justConnected && !legacy) connBurst = 0;
     const ancDef = s.meta.anc_modes.find((m) => m.key === ble.anc_key) || s.meta.anc_modes[s.meta.anc_modes.length - 1];
     const topGroup = ble.anc_key === "off" ? "off" : (ble.anc_key === "transparency" ? "transparency" : "anc");
     if (topGroup === "anc") lastAncGroup = ble.anc_key;
@@ -336,7 +342,9 @@
     const legacy = !!state.settings.legacy_mode;
     const mult = INTENSITY_MULT[state.settings.anim_intensity] || 1;
 
-    const glowA = (state.theme.is_light ? 0.08 : 0.14) * (0.45 + 0.55 * connBlend) + 0.15 * ancBlend + 0.1 * transBlend;
+    const burstFlare = (!legacy && connBurst < 1) ? 0.12 * (1 - connBurst) : 0;
+    const glowA = Math.min(0.55,
+      (state.theme.is_light ? 0.08 : 0.14) * (0.45 + 0.55 * connBlend) + 0.15 * ancBlend + 0.1 * transBlend + burstFlare);
     const grad = ctx.createRadialGradient(cx, cy, maxR * 0.08, cx, cy, maxR);
     grad.addColorStop(0, `rgba(${ar},${ag},${ab},${glowA})`);
     grad.addColorStop(0.55, `rgba(${ar},${ag},${ab},${glowA * 0.32})`);
@@ -347,6 +355,61 @@
     ctx.lineWidth = 2;
     ctx.strokeStyle = `rgba(${fr},${fg},${fb},${0.1 + 0.06 * connBlend})`;
     ctx.beginPath(); ctx.arc(cx, cy, maxR - 12, 0, Math.PI * 2); ctx.stroke();
+
+    // Disconnected radar search sweep
+    if (!legacy && connBlend < 0.85) {
+      const scanA = (1 - connBlend) * 0.3 * mult;
+      const start = phase * 1.15 - Math.PI / 2;
+      ctx.lineCap = "round";
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = `rgba(${ar},${ag},${ab},${Math.min(0.45, scanA)})`;
+      ctx.beginPath(); ctx.arc(cx, cy, maxR - 16, start, start + (76 * Math.PI) / 180); ctx.stroke();
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = `rgba(${ar},${ag},${ab},${Math.min(0.3, scanA * 0.55)})`;
+      ctx.beginPath(); ctx.arc(cx, cy, maxR - 16, start - (110 * Math.PI) / 180, start - (68 * Math.PI) / 180); ctx.stroke();
+      const hx = cx + Math.cos(start + (76 * Math.PI) / 180) * (maxR - 16);
+      const hy = cy + Math.sin(start + (76 * Math.PI) / 180) * (maxR - 16);
+      ctx.fillStyle = `rgba(${ar},${ag},${ab},${Math.min(0.9, scanA * 2.1)})`;
+      ctx.beginPath(); ctx.arc(hx, hy, 6, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // Slow counter-rotating ambient highlight arc when connected
+    if (!legacy && connBlend > 0.05) {
+      ctx.lineCap = "round";
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = `rgba(${ar},${ag},${ab},${0.34 * connBlend})`;
+      ctx.beginPath(); ctx.arc(cx, cy, maxR - 12, -phase * 0.55, -phase * 0.55 + (96 * Math.PI) / 180); ctx.stroke();
+    }
+
+    // Connection handshake burst (double expanding echo)
+    if (!legacy && connBurst < 1) {
+      const t = connBurst;
+      const e = 1 - Math.pow(1 - t, 3);
+      ctx.lineWidth = 5.6 * (1 - 0.55 * t);
+      ctx.strokeStyle = `rgba(${ar},${ag},${ab},${Math.pow(1 - t, 1.7) * 0.78})`;
+      ctx.beginPath(); ctx.arc(cx, cy, maxR * (0.52 + 0.48 * e), 0, Math.PI * 2); ctx.stroke();
+      if (t > 0.16) {
+        const t2 = (t - 0.16) / 0.84;
+        const e2 = 1 - Math.pow(1 - t2, 3);
+        ctx.lineWidth = 3.2 * (1 - 0.5 * t2);
+        ctx.strokeStyle = `rgba(${ar},${ag},${ab},${Math.pow(1 - t2, 1.8) * 0.48})`;
+        ctx.beginPath(); ctx.arc(cx, cy, maxR * (0.46 + 0.48 * e2), 0, Math.PI * 2); ctx.stroke();
+      }
+    }
+
+    // Orbital motes circling the stage while connected
+    if (!legacy && state.ble.connected && state.settings.particles && connBlend > 0.1) {
+      for (let p = 0; p < 5; p++) {
+        const dir = p % 2 === 0 ? 1 : -1;
+        const ang = phase * (0.34 + 0.1 * p) * dir + p * 1.2566;
+        const pr = maxR - 10 - (p % 3) * 13;
+        const ping = 0.5 + 0.5 * Math.sin(phase * 0.9 + p * 1.7);
+        const mx = cx + Math.cos(ang) * pr;
+        const my = cy + Math.sin(ang) * pr;
+        ctx.fillStyle = `rgba(${ar},${ag},${ab},${connBlend * (0.18 + 0.3 * ping)})`;
+        ctx.beginPath(); ctx.arc(mx, my, 2.2 + 1.4 * ping, 0, Math.PI * 2); ctx.fill();
+      }
+    }
 
     if (!legacy && ripple < 1) {
       const e = 1 - Math.pow(1 - ripple, 3);
@@ -392,6 +455,12 @@
         const hy = cy + Math.sin(a1 + Math.PI * 0.58) * maxR;
         ctx.fillStyle = `rgba(${ar},${ag},${ab},${0.95 * ancBlend})`;
         ctx.beginPath(); ctx.arc(hx, hy, 6, 0, Math.PI * 2); ctx.fill();
+        for (let p = 0; p < 4; p++) {
+          const pa = phase * (0.45 + 0.14 * p) + p * Math.PI * 0.5;
+          const pr = maxR - 24 - (p % 2) * 16;
+          ctx.fillStyle = `rgba(${ar},${ag},${ab},${0.32 * ancBlend})`;
+          ctx.beginPath(); ctx.arc(cx + Math.cos(pa) * pr, cy + Math.sin(pa) * pr, 3.4, 0, Math.PI * 2); ctx.fill();
+        }
       }
     }
 
@@ -421,21 +490,66 @@
     const c = $("batteryCanvas");
     if (!c || !state) return;
     const ctx = c.getContext("2d");
-    const w = c.width, h = c.height, cx = w / 2, cy = h / 2, r = w / 2 - 8;
+    const w = c.width, h = c.height, cx = w / 2, cy = h / 2, r = w / 2 - 9;
     ctx.clearRect(0, 0, w, h);
     const [ar, ag, ab] = hexToRgb(state.theme.accent);
     const [fr, fg, fb] = hexToRgb(state.theme.fg);
+    const legacy = !!state.settings.legacy_mode;
+    const bat = state.ble.battery;
+
+    // Faint 24-tick outer ring (every 6th longer)
+    for (let i = 0; i < 24; i++) {
+      const a = (i * 15 - 90) * Math.PI / 180;
+      const len = i % 6 === 0 ? 6 : 3;
+      const r1 = r + 3.2;
+      const r0 = r1 - len;
+      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = `rgba(${fr},${fg},${fb},${i % 6 === 0 ? 0.17 : 0.09})`;
+      ctx.beginPath();
+      ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+      ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+      ctx.stroke();
+    }
+
     ctx.lineWidth = 5.2; ctx.lineCap = "round";
     ctx.strokeStyle = `rgba(${fr},${fg},${fb},0.12)`;
     ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
-    if (state.ble.battery != null) {
+
+    if (bat != null) {
       const frac = Math.max(0, Math.min(1, batDisplay / 100));
-      const a = state.ble.charging ? 0.72 + 0.28 * Math.sin(batPulse) : 1;
-      ctx.strokeStyle = `rgba(${ar},${ag},${ab},${a})`;
+      let ac = [ar, ag, ab];
+      if (!state.ble.charging && bat <= 15) ac = [255, 90, 95];
+      else if (!state.ble.charging && bat <= 30) ac = [255, 176, 32];
+      const [cr, cg, cb] = ac;
+      const a = (state.ble.charging && !legacy) ? 0.72 + 0.28 * Math.sin(batPulse) : 1;
+      ctx.strokeStyle = `rgba(${cr},${cg},${cb},${a})`;
       ctx.beginPath(); ctx.arc(cx, cy, r, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * frac); ctx.stroke();
+
+      if (!legacy && frac > 0.01) {
+        const end = -Math.PI / 2 + Math.PI * 2 * frac;
+        const hx = cx + Math.cos(end) * r;
+        const hy = cy + Math.sin(end) * r;
+        const halo = ctx.createRadialGradient(hx, hy, 0, hx, hy, 11);
+        halo.addColorStop(0, `rgba(${cr},${cg},${cb},0.66)`);
+        halo.addColorStop(0.5, `rgba(${cr},${cg},${cb},0.22)`);
+        halo.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
+        ctx.fillStyle = halo;
+        ctx.beginPath(); ctx.arc(hx, hy, 11, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = `rgb(${cr},${cg},${cb})`;
+        ctx.beginPath(); ctx.arc(hx, hy, 3.8, 0, Math.PI * 2); ctx.fill();
+      }
+
+      if (!legacy && state.ble.charging) {
+        ctx.lineWidth = 5.2;
+        ctx.strokeStyle = `rgba(${fr},${fg},${fb},0.58)`;
+        ctx.beginPath(); ctx.arc(cx, cy, r, batComet, batComet + 46 * Math.PI / 180); ctx.stroke();
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = `rgba(${ar},${ag},${ab},0.82)`;
+        ctx.beginPath(); ctx.arc(cx, cy, r, batComet + 22 * Math.PI / 180, batComet + 48 * Math.PI / 180); ctx.stroke();
+      }
     }
-    const txt = state.ble.battery != null ? `${state.ble.charging ? "⚡" : ""}${state.ble.battery}%` : "--";
-    ctx.fillStyle = `rgba(${fr},${fg},${fb},${state.ble.battery != null ? 0.96 : 0.42})`;
+    const txt = bat != null ? `${state.ble.charging ? "⚡" : ""}${bat}%` : "--";
+    ctx.fillStyle = `rgba(${fr},${fg},${fb},${bat != null ? 0.96 : 0.42})`;
     ctx.font = "bold 21px Consolas, monospace";
     ctx.textAlign = "center"; ctx.textBaseline = "middle";
     ctx.fillText(txt, cx, cy);
@@ -449,7 +563,16 @@
     ctx.clearRect(0, 0, w, h);
     const [ar, ag, ab] = hexToRgb(state.theme.accent);
     const [fr, fg, fb] = hexToRgb(state.theme.fg);
+    const legacy = !!state.settings.legacy_mode;
     const pt = (i, db) => [px + (i / 9) * gw, midY - (Math.max(-8, Math.min(8, db)) / 8) * (gh / 2)];
+
+    // Vertical band guides
+    for (let i = 0; i < 10; i++) {
+      const x = px + (i / 9) * gw;
+      ctx.strokeStyle = `rgba(${fr},${fg},${fb},${i === 0 || i === 9 ? 0.11 : 0.055})`;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(x, py); ctx.lineTo(x, h - py); ctx.stroke();
+    }
 
     [[8, 0.06], [0, 0.14], [-8, 0.06]].forEach(([db, a]) => {
       const [, y] = pt(0, db);
@@ -461,7 +584,9 @@
     if (state.settings.harman_overlay) {
       const harman = state.meta.eq_presets.Harman;
       const hp = harman.map((g, i) => pt(i, g));
-      ctx.save(); ctx.setLineDash([6, 10]); ctx.lineWidth = 2;
+      ctx.save(); ctx.setLineDash([6, 10]);
+      ctx.lineDashOffset = legacy ? 0 : -phase * 6;
+      ctx.lineWidth = 2;
       ctx.strokeStyle = `rgba(${fr},${fg},${fb},0.26)`;
       ctx.beginPath(); ctx.moveTo(...hp[0]);
       for (let i = 0; i < 9; i++) {
@@ -484,8 +609,9 @@
     grad.addColorStop(1, `rgba(${ar},${ag},${ab},0.14)`);
     ctx.fillStyle = grad; ctx.fill();
 
-    // Soft glowing halo under the live EQ curve
-    ctx.lineWidth = 10; ctx.strokeStyle = `rgba(${ar},${ag},${ab},0.16)`;
+    // Soft glowing halo under the live EQ curve (breathes gently)
+    const glowPulse = legacy ? 1 : (0.82 + 0.18 * Math.sin(phase * 2));
+    ctx.lineWidth = 10; ctx.strokeStyle = `rgba(${ar},${ag},${ab},${0.16 * glowPulse})`;
     ctx.beginPath(); ctx.moveTo(...pts[0]);
     for (let i = 0; i < 9; i++) {
       const mx = (pts[i][0] + pts[i + 1][0]) / 2;
@@ -501,7 +627,41 @@
     }
     ctx.stroke();
 
-    pts.forEach(([x, y]) => {
+    // Flowing signal pulse travelling along the curve
+    if (!legacy) {
+      const u = (phase / (Math.PI * 2)) % 1;
+      const seg = Math.min(8, Math.floor(u * 9));
+      const t = u * 9 - seg;
+      const [x0, y0] = pts[seg], [x1, y1] = pts[seg + 1];
+      const mx = (x0 + x1) / 2;
+      const mt = 1 - t;
+      const x = mt * mt * mt * x0 + 3 * mt * mt * t * mx + 3 * mt * t * t * mx + t * t * t * x1;
+      const yRaw = y0 * mt * mt * (1 + 2 * t) + y1 * t * t * (3 - 2 * t);
+      const halo = ctx.createRadialGradient(x, yRaw, 0, x, yRaw, 20);
+      halo.addColorStop(0, `rgba(${ar},${ag},${ab},0.66)`);
+      halo.addColorStop(0.45, `rgba(${ar},${ag},${ab},0.18)`);
+      halo.addColorStop(1, `rgba(${ar},${ag},${ab},0)`);
+      ctx.fillStyle = halo;
+      ctx.beginPath(); ctx.arc(x, yRaw, 20, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(${ar},${ag},${ab},1)`;
+      ctx.beginPath(); ctx.arc(x, yRaw, 4.4, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = `rgba(${fr},${fg},${fb},0.92)`;
+      ctx.beginPath(); ctx.arc(x, yRaw, 2, 0, Math.PI * 2); ctx.fill();
+    }
+
+    pts.forEach(([x, y], i) => {
+      if (!legacy) {
+        const breath = 0.5 + 0.5 * Math.sin(phase * 1.6 + i * 0.55);
+        ctx.fillStyle = `rgba(${ar},${ag},${ab},${0.1 + 0.12 * breath})`;
+        ctx.beginPath(); ctx.arc(x, y, 8 + 2.6 * breath, 0, Math.PI * 2); ctx.fill();
+        const diff = Math.abs(eqTarget[i] - eqDisplay[i]);
+        if (diff > 0.05) {
+          const ring = Math.min(1, diff / 2.5);
+          ctx.lineWidth = 2.2;
+          ctx.strokeStyle = `rgba(${ar},${ag},${ab},${0.62 * ring})`;
+          ctx.beginPath(); ctx.arc(x, y, 11 + 9 * ring, 0, Math.PI * 2); ctx.stroke();
+        }
+      }
       ctx.fillStyle = state.theme.bg; ctx.beginPath(); ctx.arc(x, y, 7, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = state.theme.accent; ctx.beginPath(); ctx.arc(x, y, 4.5, 0, Math.PI * 2); ctx.fill();
     });
@@ -523,6 +683,7 @@
     const tAnc = (ble.connected && !["off", "transparency"].includes(ble.anc_key)) ? 1 : 0;
     const tTr = (ble.connected && ble.anc_key === "transparency") ? 1 : 0;
     ancBlend = tAnc; transBlend = tTr; connBlend = ble.connected ? 1 : 0; ripple = 1;
+    connBurst = 1; batPulse = 0; batComet = 0; phase = 0;
     for (let i = 0; i < 10; i++) eqDisplay[i] = eqTarget[i];
     if (ble.battery != null) batDisplay = ble.battery;
     drawCurrentView();
@@ -548,6 +709,8 @@
         $("perfLbl").textContent = "VSync active";
       }
       scheduleFrame();
+      // Keep a crisp static frame painted even when the window is unfocused and paused.
+      if (state.settings.pause_unfocused && !document.hasFocus()) drawCurrentView();
     }
   }
 
@@ -581,8 +744,12 @@
     const mult = INTENSITY_MULT[state.settings.anim_intensity] || 1;
     phase = (phase + dt * (0.95 + 0.85 * ancBlend + 0.45 * transBlend) * (0.7 + 0.3 * mult)) % (200 * Math.PI);
     if (ripple < 1) ripple = Math.min(1, ripple + dt * 1.45);
+    if (connBurst < 1) connBurst = Math.min(1, connBurst + dt * 1.15);
     if (state.ble.battery != null) batDisplay = lerp(batDisplay, state.ble.battery, dt, 7);
-    if (state.ble.charging) batPulse = (batPulse + dt * 3) % (Math.PI * 2);
+    if (state.ble.charging) {
+      batPulse = (batPulse + dt * 3) % (Math.PI * 2);
+      batComet = (batComet + dt * 1.55) % (Math.PI * 2);
+    }
     for (let i = 0; i < 10; i++) eqDisplay[i] = lerp(eqDisplay[i], eqTarget[i], dt, 13);
 
     drawCurrentView();
@@ -693,6 +860,25 @@
     $("copyJsonBtn").textContent = "Copied ✓";
     setTimeout(() => { $("copyJsonBtn").textContent = "Copy JSON"; }, 1800);
   };
+
+  // Tactile press feedback: ripple + elastic pop (skipped entirely under Legacy Mode)
+  document.addEventListener("pointerdown", (e) => {
+    if (document.body.classList.contains("legacy")) return;
+    const el = e.target.closest("button, .theme-card, .chip");
+    if (!el || el.disabled) return;
+    el.classList.remove("pop");
+    void el.offsetWidth;
+    el.classList.add("pop");
+    const rect = el.getBoundingClientRect();
+    const r = Math.max(rect.width, rect.height) * 1.15;
+    const sp = document.createElement("span");
+    sp.className = "ripple";
+    sp.style.width = sp.style.height = `${r}px`;
+    sp.style.left = `${e.clientX - rect.left - r / 2}px`;
+    sp.style.top = `${e.clientY - rect.top - r / 2}px`;
+    el.appendChild(sp);
+    sp.addEventListener("animationend", () => sp.remove(), { once: true });
+  });
 
   poll();
   pollHandle = setInterval(poll, activePollMs);
