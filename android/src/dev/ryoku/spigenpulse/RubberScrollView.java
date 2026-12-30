@@ -265,8 +265,8 @@ public final class RubberScrollView extends ScrollView {
     }
 
     @Override
-    protected void dispatchDraw(Canvas canvas) {
-        super.dispatchDraw(canvas);
+    public void draw(Canvas canvas) {
+        super.draw(canvas);
         if (MotionHub.isLegacy()) return;
         float p = pullSpring.value;
         if (Math.abs(p) < 0.5f) return;
@@ -274,6 +274,11 @@ public final class RubberScrollView extends ScrollView {
         float stretch = Math.min(1f, Math.abs(p) / limitPx);
         glowPaint.setAlpha(Math.max(0, Math.min(255, Math.round(255f * stretch))));
         int gh = Math.max(1, Math.round(glowPx));
+        // The ScrollView's draw canvas carries its scroll offset; undo it so the
+        // edge glow stays pinned to the visible viewport instead of scrolling
+        // into the content.
+        int save = canvas.save();
+        canvas.translate(0f, getScrollY());
         if (p > 0f && topGrad != null) {
             glowPaint.setShader(topGrad);
             canvas.drawRect(0, 0, getWidth(), gh, glowPaint);
@@ -281,6 +286,7 @@ public final class RubberScrollView extends ScrollView {
             glowPaint.setShader(botGrad);
             canvas.drawRect(0, getHeight() - gh, getWidth(), getHeight(), glowPaint);
         }
+        canvas.restoreToCount(save);
         glowPaint.setShader(null);
     }
 
