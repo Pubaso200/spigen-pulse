@@ -17,7 +17,7 @@ import java.util.Map;
  */
 public final class RcspCodec {
     public static final String APP_NAME = "Spigen Pulse";
-    public static final String APP_VERSION = "1.0.3";
+    public static final String APP_VERSION = "1.0.2";
     public static final String APP_AUTHOR = "Asmit Upadhyay";
     public static final String P10_OUI = "84:AC:60";
     public static final int SLEEP_OFF = 0xFFFF;

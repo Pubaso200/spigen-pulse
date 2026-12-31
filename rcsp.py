@@ -10,7 +10,7 @@ from struct import pack, unpack_from
 
 APP_NAME = "Spigen Pulse"
 APP_ID = "dev.ryoku.spigenpulse"
-APP_VERSION = "1.0.3"
+APP_VERSION = "1.0.2"
 APP_AUTHOR = "Asmit Upadhyay"
 
 # Known SA-HP P10 BLE OUI prefix (auto-discovers any unit's BLE MAC/adapter)

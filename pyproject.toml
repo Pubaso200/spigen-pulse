@@ -1,6 +1,6 @@
 [project]
 name = "spigen-pulse"
-version = "1.0.3"
+version = "1.0.2"
 description = "Cross-platform Linux, Windows & Android companion app for Spigen Audio SA-HP P10 headphones"
 readme = "README.md"
 requires-python = ">=3.10"

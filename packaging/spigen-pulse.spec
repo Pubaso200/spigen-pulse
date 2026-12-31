@@ -1,5 +1,5 @@
 Name:           spigen-pulse
-Version:        1.0.3
+Version:        1.0.2
 Release:        1%{?dist}
 Summary:        Native Linux GTK4/Libadwaita companion app for Spigen Audio SA-HP P10
 License:        MIT
@@ -57,13 +57,11 @@ install -Dm644 icon.png %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/spige
 %{_datadir}/icons/hicolor/512x512/apps/spigen-pulse.png
 
 %changelog
-* Wed Dec 31 2026 Asmit Upadhyay <207376490+Pubaso200@users.noreply.github.com> - 1.0.3-1
+* Wed Dec 31 2026 Asmit Upadhyay <207376490+Pubaso200@users.noreply.github.com> - 1.0.2-1
+- Revamp desktop layout for wide/fullscreen windows and fix EQ slider snap-back.
 - Refresh screenshots and README with file-based install instructions.
 - Add Windows Authenticode signing pipeline in CI (when cert secrets are configured).
 - Fix Linux packaging to include web UI and Windows host files.
-
-* Wed Dec 31 2026 Asmit Upadhyay <207376490+Pubaso200@users.noreply.github.com> - 1.0.2-1
-- Revamp desktop layout for wide/fullscreen windows and fix EQ slider snap-back.
 
 * Wed Dec 30 2026 Asmit Upadhyay <207376490+Pubaso200@users.noreply.github.com> - 1.0.1-1
 - Fix Windows window launch, harden BLE/UI handling, add release automation and docs.
