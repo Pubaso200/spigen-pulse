@@ -21,8 +21,10 @@ FILES=(
     app.py
     backend.py
     ble_ctrl.py
+    ble_winrt.py
     deps.py
     hero.png
+    icon.ico
     icon.png
     install.sh
     LICENSE
@@ -31,6 +33,12 @@ FILES=(
     spigen-pulse
     themes.py
     uninstall.sh
+    win_app.py
+    win_audio.py
+)
+
+DIRS=(
+    web_ui
 )
 
 STAGE="$(mktemp -d)"
@@ -38,6 +46,9 @@ trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/$TOP"
 for f in "${FILES[@]}"; do
     cp "$ROOT/$f" "$STAGE/$TOP/$f"
+done
+for d in "${DIRS[@]}"; do
+    cp -r "$ROOT/$d" "$STAGE/$TOP/$d"
 done
 chmod +x "$STAGE/$TOP/install.sh" "$STAGE/$TOP/uninstall.sh" "$STAGE/$TOP/spigen-pulse"
 

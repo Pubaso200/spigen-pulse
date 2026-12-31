@@ -1,6 +1,6 @@
 # Maintainer: Asmit Upadhyay
 pkgname=spigen-pulse
-pkgver=1.0.2
+pkgver=1.0.3
 pkgrel=1
 pkgdesc="Native Linux GTK4/Libadwaita companion app for Spigen Audio SA-HP P10 headphones"
 arch=('any')
@@ -21,7 +21,7 @@ optdepends=(
     'bluez-utils: optional bluetoothctl fallback'
 )
 source=("spigen-pulse-v$pkgver-linux.tar.gz::$url/releases/download/v$pkgver/spigen-pulse-v$pkgver-linux.tar.gz")
-sha256sums=('fdd04885ba56ebd849503b8b6e9da952caa8fa36b054f2f568765ed32800d467')
+sha256sums=('0acbd161793022ce909de02e80a6c2c6af64d7882083faf8aaadcfa14f0c7882')
 
 package() {
     cd "$srcdir/spigen-pulse-$pkgver"
@@ -30,12 +30,17 @@ package() {
         app.py \
         backend.py \
         ble_ctrl.py \
+        ble_winrt.py \
         rcsp.py \
         themes.py \
         deps.py \
+        win_app.py \
+        win_audio.py \
         hero.png \
         icon.png \
+        icon.ico \
         "$pkgdir/usr/share/spigen-pulse/"
+    cp -r web_ui "$pkgdir/usr/share/spigen-pulse/web_ui"
     install -Dm755 spigen-pulse "$pkgdir/usr/bin/spigen-pulse"
 
     install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/spigen-pulse.desktop" <<'EOF'

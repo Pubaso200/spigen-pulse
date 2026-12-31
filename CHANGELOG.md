@@ -2,6 +2,32 @@
 
 All notable changes to Spigen Pulse are documented here.
 
+## [1.0.3] - 2026-12-31
+
+### Added
+- New desktop screenshots showing the responsive wide/fullscreen layout.
+- Windows release signing pipeline in CI: signs `SpigenPulse.exe` with Authenticode when `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD` secrets are configured, and reports signature status.
+
+### Changed
+- Full README overhaul with file-based install instructions for Windows, Android, and Linux (no terminal required for normal installs).
+- Release notes updated for clearer, file-first download/install guidance.
+
+### Fixed
+- Linux release packaging now includes `web_ui/` and Windows host files in the tarball, PKGBUILD, and RPM spec (matching `install.sh`).
+
+## [1.0.2] - 2026-12-31
+
+### Added
+- **Desktop (Linux + Windows):** responsive wide/fullscreen layout — hero, battery, connection, and ANC controls move to the left panel while settings/controls use the right panel; narrow windows keep the original single-column flow.
+- **Desktop (Linux + Windows):** responsive Simple Mode two-pane layout for wide windows.
+
+### Fixed
+- **EQ (Linux + Windows/web):** hardware EQ sliders no longer snap back during adjustment; preset changes apply immediately to the UI and headset.
+- **Linux install:** installer now packages `web_ui/` and Windows host files so installed copies include the full desktop UI surface.
+
+### Changed
+- Android UI motion/overscroll polish and wide-layout refinements.
+
 ## [1.0.1] - 2026-12-30
 
 ### Fixed

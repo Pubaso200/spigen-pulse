@@ -1,5 +1,5 @@
 Name:           spigen-pulse
-Version:        1.0.2
+Version:        1.0.3
 Release:        1%{?dist}
 Summary:        Native Linux GTK4/Libadwaita companion app for Spigen Audio SA-HP P10
 License:        MIT
@@ -31,8 +31,9 @@ Developed by Asmit Upadhyay.
 
 %install
 install -dm755 %{buildroot}%{_datadir}/spigen-pulse
-install -m644 app.py backend.py ble_ctrl.py rcsp.py themes.py deps.py hero.png icon.png \
+install -m644 app.py backend.py ble_ctrl.py ble_winrt.py rcsp.py themes.py deps.py win_app.py win_audio.py hero.png icon.png icon.ico \
     %{buildroot}%{_datadir}/spigen-pulse/
+cp -r web_ui %{buildroot}%{_datadir}/spigen-pulse/web_ui
 install -Dm755 spigen-pulse %{buildroot}%{_bindir}/spigen-pulse
 install -Dm644 /dev/stdin %{buildroot}%{_datadir}/applications/spigen-pulse.desktop <<'EOF'
 [Desktop Entry]
@@ -56,7 +57,16 @@ install -Dm644 icon.png %{buildroot}%{_datadir}/icons/hicolor/512x512/apps/spige
 %{_datadir}/icons/hicolor/512x512/apps/spigen-pulse.png
 
 %changelog
-* Wed Dec 30 2026 Asmit Upadhyay <207376490+Pubaso200@users.noreply.github.com> - 1.0.2-1
+* Wed Dec 31 2026 Asmit Upadhyay <207376490+Pubaso200@users.noreply.github.com> - 1.0.3-1
+- Refresh screenshots and README with file-based install instructions.
+- Add Windows Authenticode signing pipeline in CI (when cert secrets are configured).
+- Fix Linux packaging to include web UI and Windows host files.
+
+* Wed Dec 31 2026 Asmit Upadhyay <207376490+Pubaso200@users.noreply.github.com> - 1.0.2-1
+- Revamp desktop layout for wide/fullscreen windows and fix EQ slider snap-back.
+
+* Wed Dec 30 2026 Asmit Upadhyay <207376490+Pubaso200@users.noreply.github.com> - 1.0.1-1
 - Fix Windows window launch, harden BLE/UI handling, add release automation and docs.
+
 * Tue Dec 29 2026 Asmit Upadhyay <207376490+Pubaso200@users.noreply.github.com> - 1.0.0-1
 - Initial release.
