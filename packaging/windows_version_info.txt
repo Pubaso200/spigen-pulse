@@ -18,12 +18,12 @@ VSVersionInfo(
         [
           StringStruct('CompanyName', 'Asmit Upadhyay'),
           StringStruct('FileDescription', 'Spigen Pulse — SA-HP P10 Companion App'),
-          StringStruct('FileVersion', '1.0.1.0'),
+          StringStruct('FileVersion', '1.0.2.0'),
           StringStruct('InternalName', 'SpigenPulse'),
           StringStruct('LegalCopyright', 'Copyright (c) 2026 Asmit Upadhyay'),
           StringStruct('OriginalFilename', 'SpigenPulse.exe'),
           StringStruct('ProductName', 'Spigen Pulse'),
-          StringStruct('ProductVersion', '1.0.1.0'),
+          StringStruct('ProductVersion', '1.0.2.0'),
         ]
       )
     ]),

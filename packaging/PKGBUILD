@@ -1,6 +1,6 @@
 # Maintainer: Asmit Upadhyay
 pkgname=spigen-pulse
-pkgver=1.0.1
+pkgver=1.0.2
 pkgrel=1
 pkgdesc="Native Linux GTK4/Libadwaita companion app for Spigen Audio SA-HP P10 headphones"
 arch=('any')

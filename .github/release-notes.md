@@ -10,12 +10,11 @@ Native companion app for **Spigen Audio SA-HP P10 (`SA2403`)** wireless ANC head
 - **All Other Linux Distros:** `spigen-pulse-__TAG__-linux.tar.gz` — extract & run `./install.sh --install-deps`.
 - **Verification:** `SHA256SUMS.txt`
 
-### What's fixed in v1.0.1
-- **Windows app now opens its window** — fixed an unreachable launch block that made `SpigenPulse.exe` exit immediately.
-- Fixed a Windows BLE disconnect/reconnect race and hardened the local API against foreign `Host` headers.
-- Fixed Linux `--mac` to also apply to BLE discovery.
-- Fixed Arch `PKGBUILD` and RPM spec to build from the release tarball cleanly.
-- CI now tests/lints all Python modules, builds Android/Windows/Linux/Arch artifacts, and publishes this release automatically.
+### What's new in v1.0.2
+- **Desktop revamp (Linux + Windows):** responsive hero-left layout for wide/fullscreen windows; controls/settings move to the right panel and the UI reflows as window size changes.
+- **EQ fix:** hardware EQ sliders no longer snap back while adjusting; presets apply immediately.
+- **Linux install:** installer now includes the full web UI/host files required by the desktop package.
+- **Android:** motion/overscroll polish and wide-layout refinements.
 
 ### Notes
 - The SA-HP P10 allows one active BLE GATT control connection at a time (`SA-HP P10-APP`). Close the phone app before connecting from Linux/Windows (or vice versa).
