@@ -84,6 +84,12 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("GdkPixbuf", "2.0")
 from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
+try:
+    gi.require_version("Gst", "1.0")
+    from gi.repository import Gst as _Gst
+    _Gst.init(None)
+except Exception:
+    _Gst = None
 
 import backend
 import ble_ctrl
@@ -1403,6 +1409,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         tab_bar.add_css_class("sp-tab-bar")
         for key, label in [
             ("control", "Control"),
+            ("player", "Player"),
             ("eq", "Hardware EQ"),
             ("buttons", "Buttons"),
             ("settings", "Settings"),
@@ -1423,6 +1430,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         self.pro_stack.set_interpolate_size(False)
         self.pro_stack.set_overflow(Gtk.Overflow.HIDDEN)
         self.pro_stack.add_named(self._build_control_tab(), "control")
+        self.pro_stack.add_named(self._build_player_tab(), "player")
         self.pro_stack.add_named(self._build_eq_tab(), "eq")
         self.pro_stack.add_named(self._build_buttons_tab(), "buttons")
         self.pro_stack.add_named(self._build_settings_tab(), "settings")
@@ -1431,6 +1439,385 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
 
         self._switch_tab(None, "control")
         return self.pro_root
+
+    def _build_player_tab(self) -> Gtk.Widget:
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9)
+        box.set_margin_end(4); box.set_margin_bottom(6)
+
+        now = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        now.add_css_class("sp-row-block")
+        now.append(_lbl("POWERAMP PLAYER (LOCAL MUSIC)", "sp-eyebrow"))
+        self.pl_title = _lbl("No track loaded", "sp-title")
+        self.pl_artist = _lbl("Import files or a folder to start.", "sp-sub", wrap=True)
+        self.pl_album = _lbl("—", "sp-mono-dim", wrap=True)
+        now.append(self.pl_title); now.append(self.pl_artist); now.append(self.pl_album)
+
+        self.pl_seek = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 1000, 1)
+        self.pl_seek.set_draw_value(False)
+        self.pl_seek.connect("change-value", self._on_pl_seek)
+        now.append(self.pl_seek)
+        tr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.pl_pos = _lbl("0:00", "sp-mono"); self.pl_dur = _lbl("0:00", "sp-mono", xalign=1.0)
+        sp = Gtk.Box(); sp.set_hexpand(True); tr.append(self.pl_pos); tr.append(sp); tr.append(self.pl_dur)
+        now.append(tr)
+
+        ctr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8); ctr.set_halign(Gtk.Align.CENTER)
+        self.pl_shuffle_btn = Gtk.Button(label="Shuffle Off"); self.pl_shuffle_btn.add_css_class("sp-ghost-btn")
+        self.pl_shuffle_btn.connect("clicked", lambda *_: self._pl_toggle_shuffle())
+        for label, cb in [("Prev", self._pl_prev), ("Play", self._pl_play_pause), ("Next", self._pl_next)]:
+            b = Gtk.Button(label=label); b.add_css_class("sp-ghost-btn" if label!="Play" else "sp-solid-btn")
+            b.connect("clicked", lambda *_, fn=cb: fn())
+            if label=="Play": self.pl_play_btn = b
+            ctr.append(b)
+        self.pl_repeat_btn = Gtk.Button(label="Repeat Off"); self.pl_repeat_btn.add_css_class("sp-ghost-btn")
+        self.pl_repeat_btn.connect("clicked", lambda *_: self._pl_toggle_repeat())
+        ctr.prepend(self.pl_shuffle_btn); ctr.append(self.pl_repeat_btn)
+        now.append(ctr)
+
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        row.append(_lbl("Speed", "sp-mono"))
+        self.pl_speed_dd = Gtk.DropDown.new_from_strings(["0.75x","1.0x","1.25x","1.5x","2.0x"])
+        self.pl_speed_dd.set_selected(1)
+        self.pl_speed_dd.connect("notify::selected", lambda *_: self._pl_apply_speed())
+        row.append(self.pl_speed_dd)
+        row.append(_lbl("Volume", "sp-mono"))
+        self.pl_vol = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+        self.pl_vol.set_value(100); self.pl_vol.set_draw_value(False); self.pl_vol.set_hexpand(True)
+        self.pl_vol.connect("value-changed", lambda *_: self._pl_apply_volume())
+        row.append(self.pl_vol)
+        now.append(row)
+        box.append(now)
+
+        lib = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8); lib.add_css_class("sp-row-block")
+        hr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        hr.append(_lbl("LIBRARY / QUEUE", "sp-eyebrow")); sp2=Gtk.Box(); sp2.set_hexpand(True); hr.append(sp2)
+        add_files = Gtk.Button(label="Import Files"); add_files.add_css_class("sp-ghost-btn")
+        add_files.connect("clicked", self._pl_import_files)
+        add_folder = Gtk.Button(label="Import Folder"); add_folder.add_css_class("sp-ghost-btn")
+        add_folder.connect("clicked", self._pl_import_folder)
+        clear_btn = Gtk.Button(label="Clear"); clear_btn.add_css_class("sp-ghost-btn")
+        clear_btn.connect("clicked", lambda *_: self._pl_clear())
+        hr.append(add_files); hr.append(add_folder); hr.append(clear_btn)
+        lib.append(hr)
+        self.pl_search = Gtk.SearchEntry(); self.pl_search.set_placeholder_text("Search tracks, artists, albums...")
+        self.pl_search.connect("search-changed", lambda *_: self._pl_render_list())
+        lib.append(self.pl_search)
+        self.pl_count = _lbl("0 tracks", "sp-mono-dim")
+        lib.append(self.pl_count)
+        self.pl_list = Gtk.ListBox(); self.pl_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.pl_list.connect("row-activated", self._on_pl_row_activated)
+        list_scroll = Gtk.ScrolledWindow(); list_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        list_scroll.set_min_content_height(260); list_scroll.set_child(self.pl_list)
+        lib.append(list_scroll)
+        box.append(lib)
+
+        fx = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8); fx.add_css_class("sp-row-block")
+        fx.append(_lbl("PLAYER EQ / FX (GStreamer 10-band)", "sp-eyebrow"))
+        self.pl_eq_scales = []
+        eq_grid = Gtk.Grid(); eq_grid.set_column_spacing(6); eq_grid.set_row_spacing(4)
+        bands = ["60","170","310","600","1K","3K","6K","12K","14K","16K"]
+        for i, band in enumerate(bands):
+            sc = Gtk.Scale.new_with_range(Gtk.Orientation.VERTICAL, -12, 12, 0.5)
+            sc.set_value(0); sc.set_draw_value(False); sc.set_vexpand(True); sc.set_size_request(28, 140)
+            sc.set_inverted(True)
+            sc.connect("value-changed", lambda *_: self._pl_apply_eq())
+            self.pl_eq_scales.append(sc)
+            eq_grid.attach(sc, i, 0, 1, 1)
+            eq_grid.attach(_lbl(band, "sp-mono-dim", xalign=0.5), i, 1, 1, 1)
+        fx.append(eq_grid)
+        eq_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        for name, preset in [("Flat",[0]*10),("Bass",[5,4,3,1,0,0,0,0,0,0]),("Rock",[4,3,1,0,-1,1,3,4,4,4]),("Vocal",[-2,-1,1,3,4,3,1,0,-1,-2])]:
+            b=Gtk.Button(label=name); b.add_css_class("sp-chip")
+            b.connect("clicked", lambda *_,p=preset: self._pl_set_eq(preset))
+            eq_row.append(b)
+        fx.append(eq_row)
+        box.append(fx)
+
+        self._pl_tracks = []  # list of dict path/title/artist/album/folder
+        self._pl_queue = []
+        self._pl_qi = -1
+        self._pl_shuffle = False
+        self._pl_repeat = 'off'
+        self._pl_player = None
+        self._pl_eq = None
+        self._pl_bus_id = None
+        self._pl_tick_id = None
+        self._pl_seeking = False
+        self._pl_build_pipeline()
+
+        scroll.set_child(box)
+        return scroll
+
+    def _pl_build_pipeline(self):
+        if _Gst is None:
+            self.pl_artist.set_text("GStreamer not available. Install gstreamer + gst-plugins-base/good.")
+            return
+        try:
+            self._pl_player = _Gst.ElementFactory.make("playbin", "player")
+            self._pl_eq = _Gst.ElementFactory.make("equalizer-10bands", "eq")
+            sink = _Gst.ElementFactory.make("autoaudiosink", "sink")
+            if self._pl_player and self._pl_eq and sink:
+                bin_ = _Gst.Bin.new("audio-sink-bin")
+                convert = _Gst.ElementFactory.make("audioconvert", "conv")
+                resample = _Gst.ElementFactory.make("audioresample", "res")
+                for el in (self._pl_eq, convert, resample, sink):
+                    bin_.add(el)
+                self._pl_eq.link(convert); convert.link(resample); resample.link(sink)
+                pad = self._pl_eq.get_static_pad("sink")
+                ghost = _Gst.GhostPad.new("sink", pad)
+                bin_.add_pad(ghost)
+                self._pl_player.set_property("audio-sink", bin_)
+            bus = self._pl_player.get_bus()
+            bus.add_signal_watch()
+            bus.connect("message::eos", lambda *a: GLib.idle_add(self._pl_next, True))
+            bus.connect("message::error", lambda b, m: GLib.idle_add(self._pl_on_error, m))
+            self._pl_tick_id = GLib.timeout_add(500, self._pl_tick)
+        except Exception as e:
+            self.pl_artist.set_text(f"Player init failed: {e}")
+
+    def _pl_on_error(self, msg):
+        try:
+            err, _dbg = msg.parse_error()
+            self.pl_artist.set_text(f"Playback error: {err}")
+        except Exception:
+            self.pl_artist.set_text("Playback error")
+        return False
+
+    def _pl_import_files(self, *_):
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Import Audio Files")
+        f = Gtk.FileFilter(); f.set_name("Audio")
+        for m in ["audio/mpeg", "audio/flac", "audio/ogg", "audio/mp4", "audio/aac", "audio/x-wav", "audio/opus", "audio/x-vorbis+ogg"]:
+            f.add_mime_type(m)
+        filters = Gio.ListStore.new(Gtk.FileFilter); filters.append(f); dialog.set_filters(filters)
+        dialog.open_multiple(self, None, self._pl_on_files_opened)
+
+    def _pl_on_files_opened(self, dialog, res):
+        try:
+            files = dialog.open_multiple_finish(res)
+        except Exception:
+            return
+        paths = []
+        for i in range(files.get_n_items()):
+            gfile = files.get_item(i)
+            p = gfile.get_path()
+            if p:
+                paths.append(p)
+        self._pl_add_paths(paths)
+
+    def _pl_import_folder(self, *_):
+        dialog = Gtk.FileDialog()
+        dialog.set_title("Import Music Folder")
+        dialog.select_folder(self, None, self._pl_on_folder_opened)
+
+    def _pl_on_folder_opened(self, dialog, res):
+        try:
+            folder = dialog.select_folder_finish(res)
+        except Exception:
+            return
+        root = folder.get_path()
+        if not root:
+            return
+        paths = []
+        for dp, _, files in os.walk(root):
+            for fn in sorted(files):
+                if os.path.splitext(fn)[1].lower() in {'.mp3', '.flac', '.wav', '.ogg', '.m4a', '.aac', '.opus', '.oga', '.mp4', '.aiff', '.wma'}:
+                    paths.append(os.path.join(dp, fn))
+        self._pl_add_paths(paths)
+
+    def _pl_add_paths(self, paths):
+        added = 0
+        seen = {t['path'] for t in self._pl_tracks}
+        for p in paths:
+            if p in seen:
+                continue
+            name = os.path.splitext(os.path.basename(p))[0]
+            artist, title, album = "Unknown Artist", name, os.path.basename(os.path.dirname(p))
+            parts = [x.strip() for x in name.split(' - ') if x.strip()]
+            if len(parts) >= 3:
+                artist, album, title = parts[0], parts[1], ' - '.join(parts[2:])
+            elif len(parts) == 2:
+                artist, title = parts[0], parts[1]
+            self._pl_tracks.append({'path': p, 'title': title, 'artist': artist, 'album': album, 'folder': os.path.dirname(p)})
+            seen.add(p)
+            added += 1
+        if not self._pl_queue:
+            self._pl_queue = list(range(len(self._pl_tracks)))
+        self.pl_artist.set_text(f"Imported {added} tracks. Library: {len(self._pl_tracks)}")
+        self._pl_render_list()
+
+    def _pl_clear(self):
+        self._pl_stop()
+        self._pl_tracks = []; self._pl_queue = []; self._pl_qi = -1
+        self.pl_title.set_text("No track loaded"); self.pl_artist.set_text("Library cleared."); self.pl_album.set_text("—")
+        self._pl_render_list()
+
+    def _pl_render_list(self):
+        while True:
+            row = self.pl_list.get_row_at_index(0)
+            if row is None:
+                break
+            self.pl_list.remove(row)
+        q = (self.pl_search.get_text() or '').lower().strip()
+        items = list(range(len(self._pl_tracks))) if not self._pl_queue else list(self._pl_queue)
+        shown = 0
+        for i in items:
+            t = self._pl_tracks[i]
+            hay = f"{t['title']} {t['artist']} {t['album']} {t['folder']}".lower()
+            if q and q not in hay:
+                continue
+            row = Gtk.ListBoxRow()
+            lbl = Gtk.Label(label=f"{t['title']}  —  {t['artist']}  [{t['album']}]", xalign=0)
+            lbl.set_ellipsize(Pango.EllipsizeMode.END)
+            lbl.set_margin_top(6); lbl.set_margin_bottom(6); lbl.set_margin_start(6); lbl.set_margin_end(6)
+            row.set_child(lbl)
+            row._pl_index = i
+            self.pl_list.append(row)
+            shown += 1
+            if shown >= 400:
+                break
+        self.pl_count.set_text(f"{shown} shown · {len(self._pl_tracks)} tracks · {len(self._pl_queue)} queued")
+
+    def _on_pl_row_activated(self, _lb, row):
+        idx = getattr(row, '_pl_index', None)
+        if idx is None:
+            return
+        if idx not in self._pl_queue:
+            self._pl_queue = list(range(len(self._pl_tracks)))
+        self._pl_qi = self._pl_queue.index(idx) if idx in self._pl_queue else 0
+        self._pl_play_current()
+
+    def _pl_current_track(self):
+        if self._pl_qi < 0 or self._pl_qi >= len(self._pl_queue):
+            return None
+        idx = self._pl_queue[self._pl_qi]
+        if idx < 0 or idx >= len(self._pl_tracks):
+            return None
+        return self._pl_tracks[idx]
+
+    def _pl_play_current(self):
+        t = self._pl_current_track()
+        if not t or not self._pl_player:
+            return
+        self._pl_player.set_state(_Gst.State.READY)
+        self._pl_player.set_property('uri', GLib.filename_to_uri(t['path'], None))
+        self._pl_apply_volume(); self._pl_apply_eq(); self._pl_apply_speed()
+        self._pl_player.set_state(_Gst.State.PLAYING)
+        self.pl_title.set_text(t['title']); self.pl_artist.set_text(t['artist']); self.pl_album.set_text(f"{t['album']} · {t['folder']}")
+        self.pl_play_btn.set_label('Pause')
+
+    def _pl_play_pause(self):
+        if not self._pl_player:
+            return
+        t = self._pl_current_track()
+        if not t:
+            if self._pl_queue:
+                self._pl_qi = 0; self._pl_play_current()
+            return
+        state = self._pl_player.get_state(0).state
+        if state == _Gst.State.PLAYING:
+            self._pl_player.set_state(_Gst.State.PAUSED); self.pl_play_btn.set_label('Play')
+        else:
+            self._pl_player.set_state(_Gst.State.PLAYING); self.pl_play_btn.set_label('Pause')
+
+    def _pl_stop(self):
+        if self._pl_player:
+            self._pl_player.set_state(_Gst.State.NULL)
+        if hasattr(self, 'pl_play_btn'):
+            self.pl_play_btn.set_label('Play')
+
+    def _pl_next(self, auto=False):
+        if not self._pl_queue:
+            return False
+        if auto and self._pl_repeat == 'one':
+            self._pl_play_current(); return False
+        if self._pl_shuffle:
+            import random
+            self._pl_qi = random.randrange(len(self._pl_queue))
+        else:
+            self._pl_qi += 1
+            if self._pl_qi >= len(self._pl_queue):
+                if self._pl_repeat == 'all':
+                    self._pl_qi = 0
+                else:
+                    self._pl_stop(); return False
+        self._pl_play_current(); return False
+
+    def _pl_prev(self):
+        if not self._pl_player or not self._pl_queue:
+            return
+        ok, pos = self._pl_player.query_position(_Gst.Format.TIME)
+        if ok and pos > 3 * _Gst.SECOND:
+            self._pl_player.seek_simple(_Gst.Format.TIME, _Gst.SeekFlags.FLUSH | _Gst.SeekFlags.KEY_UNIT, 0); return
+        self._pl_qi = max(0, self._pl_qi - 1)
+        self._pl_play_current()
+
+    def _pl_toggle_shuffle(self):
+        self._pl_shuffle = not self._pl_shuffle
+        self.pl_shuffle_btn.set_label(f"Shuffle {'On' if self._pl_shuffle else 'Off'}")
+
+    def _pl_toggle_repeat(self):
+        self._pl_repeat = 'all' if self._pl_repeat == 'off' else 'one' if self._pl_repeat == 'all' else 'off'
+        self.pl_repeat_btn.set_label(f"Repeat {self._pl_repeat.title()}")
+
+    def _pl_apply_volume(self):
+        if self._pl_player:
+            self._pl_player.set_property('volume', self.pl_vol.get_value() / 100.0)
+
+    def _pl_apply_speed(self):
+        if not self._pl_player:
+            return
+        rates = [0.75, 1.0, 1.25, 1.5, 2.0]
+        rate = rates[self.pl_speed_dd.get_selected()]
+        ok, pos = self._pl_player.query_position(_Gst.Format.TIME)
+        if not ok:
+            pos = 0
+        self._pl_player.seek(rate, _Gst.Format.TIME, _Gst.SeekFlags.FLUSH | _Gst.SeekFlags.ACCURATE, _Gst.SeekType.SET, pos, _Gst.SeekType.NONE, 0)
+
+    def _on_pl_seek(self, scale, scroll, value):
+        if not self._pl_player:
+            return False
+        ok, dur = self._pl_player.query_duration(_Gst.Format.TIME)
+        if ok and dur > 0:
+            pos = int(max(0, min(1000, value)) / 1000.0 * dur)
+            self._pl_player.seek_simple(_Gst.Format.TIME, _Gst.SeekFlags.FLUSH | _Gst.SeekFlags.KEY_UNIT, pos)
+        return False
+
+    def _pl_tick(self):
+        if not self._pl_player or not hasattr(self, 'pl_seek'):
+            return True
+        try:
+            ok_d, dur = self._pl_player.query_duration(_Gst.Format.TIME)
+            ok_p, pos = self._pl_player.query_position(_Gst.Format.TIME)
+            if ok_d and dur > 0:
+                self.pl_seek.set_range(0, 1000)
+                self.pl_seek.set_value(pos / dur * 1000)
+                self.pl_dur.set_text(self._pl_fmt(dur / _Gst.SECOND))
+                self.pl_pos.set_text(self._pl_fmt(pos / _Gst.SECOND))
+        except Exception:
+            pass
+        return True
+
+    def _pl_fmt(self, sec):
+        sec = max(0, int(sec)); return f"{sec//60}:{sec%60:02d}"
+
+    def _pl_apply_eq(self):
+        if not self._pl_eq:
+            return
+        props = ['band0', 'band1', 'band2', 'band3', 'band4', 'band5', 'band6', 'band7', 'band8', 'band9']
+        for i, p in enumerate(props):
+            try:
+                self._pl_eq.set_property(p, float(self.pl_eq_scales[i].get_value()))
+            except Exception:
+                pass
+
+    def _pl_set_eq(self, preset):
+        for i, v in enumerate(preset):
+            if i < len(self.pl_eq_scales):
+                self.pl_eq_scales[i].set_value(v)
+        self._pl_apply_eq()
 
     def _build_control_tab(self) -> Gtk.Widget:
         scroll = Gtk.ScrolledWindow()

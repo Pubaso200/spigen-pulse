@@ -141,6 +141,7 @@ public final class MainActivity extends Activity implements BleController.Listen
     private final Map<String, Button> navBtns = new HashMap<>();
     private final Map<String, View> tabPanels = new HashMap<>();
     private final Map<String, Spinner> remapSpinners = new HashMap<>();
+    private PlayerTab playerTab;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -178,6 +179,7 @@ public final class MainActivity extends Activity implements BleController.Listen
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        if (playerTab != null) playerTab.onDestroy();
         main.removeCallbacksAndMessages(null);
         if (sparkOverlay != null) {
             sparkOverlay.clearAll();
@@ -231,6 +233,8 @@ public final class MainActivity extends Activity implements BleController.Listen
                 ble.start();
                 if (codecController != null) codecController.refresh();
             } else Toast.makeText(this, "Bluetooth permission is needed to connect SA-HP P10", Toast.LENGTH_LONG).show();
+        } else if (playerTab != null) {
+            playerTab.onRequestPermissionsResult(requestCode, grantResults);
         }
     }
 
@@ -247,6 +251,28 @@ public final class MainActivity extends Activity implements BleController.Listen
             ble.setHintMac(st.bleMac);
         }
         syncStateToUi();
+    }
+
+    private PlayerTab.Host makePlayerHost() {
+        return new PlayerTab.Host() {
+            @Override public Context ctx() { return MainActivity.this; }
+            @Override public Activity act() { return MainActivity.this; }
+            @Override public ThemePalette theme() { return theme; }
+            @Override public boolean legacy() { return legacyMode; }
+            @Override public int dp(int d) { return MainActivity.this.dp(d); }
+            @Override public TextView label(String text, float size, int color, boolean bold, boolean mono) { return MainActivity.this.label(text, size, color, bold, mono); }
+            @Override public LinearLayout makeCard() { return MainActivity.this.makeCard(); }
+            @Override public Button makeChipButton(String text, View.OnClickListener onClick) { return MainActivity.this.makeChipButton(text, onClick); }
+            @Override public Button makeGhostButton(String text, View.OnClickListener onClick) { return MainActivity.this.makeGhostButton(text, onClick); }
+            @Override public void styleChip(Button b, boolean active) { MainActivity.this.styleChip(b, active); }
+            @Override public void bounce(View v, float scale) { MainActivity.this.bounce(v, scale); }
+            @Override public void styleToggle(Button b, boolean on) { MainActivity.this.styleToggle(b, on); }
+            @Override public void savePrefs() { MainActivity.this.savePrefs(); }
+            @Override public String pref(String key, String def) { return prefs.getString(key, def); }
+            @Override public void putPref(String key, String val) { prefs.edit().putString(key, val).apply(); }
+            @Override public void putPrefBool(String key, boolean val) { prefs.edit().putBoolean(key, val).apply(); }
+            @Override public boolean prefBool(String key, boolean def) { return prefs.getBoolean(key, def); }
+        };
     }
 
     // ── UI Builder ───────────────────────────────────────────────────────────
@@ -338,10 +364,13 @@ public final class MainActivity extends Activity implements BleController.Listen
         pro.addView(panelHost, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
         View pHome = wrapScroll(buildHomeTab());
+        playerTab = new PlayerTab(makePlayerHost());
+        View pPlayer = wrapScroll(playerTab.build());
         View pEq = wrapScroll(buildEqTab());
         View pButtons = wrapScroll(buildButtonsTab());
         View pSettings = wrapScroll(buildSettingsTab());
         tabPanels.put("home", pHome);
+        tabPanels.put("player", pPlayer);
         tabPanels.put("eq", pEq);
         tabPanels.put("buttons", pButtons);
         tabPanels.put("settings", pSettings);
@@ -368,6 +397,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         navDock.setLegacy(legacyMode);
         String[][] tabs = {
                 {"home", "Home"},
+                {"player", "Player"},
                 {"eq", "EQ"},
                 {"buttons", "Buttons"},
                 {"settings", "Settings"}
