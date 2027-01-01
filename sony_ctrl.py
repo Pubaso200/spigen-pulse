@@ -101,7 +101,6 @@ def _discover_windows_sony_candidates(hint_mac: str = "") -> list[tuple[str, str
             continue
         name = str(item.get("FriendlyName") or "")
         inst = str(item.get("InstanceId") or "")
-        status = str(item.get("Status") or "")
         if not name and not inst:
             continue
         m = re.search(r"([0-9A-Fa-f]{12})(?:_C\d+)?$", inst)
