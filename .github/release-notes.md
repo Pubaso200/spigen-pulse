@@ -1,7 +1,7 @@
-## Spigen Pulse __TAG__
+## Sound Pulse __TAG__
 *Developed by **Asmit Upadhyay***
 
-Native companion app for **Spigen Audio SA-HP P10 (`SA2403`)** wireless ANC headphones across **Windows 10/11**, **Android 7.0 – 17**, and **Linux**.
+Cross-platform companion app for **Spigen Audio SA-HP P10 (`SA2403`)** and **Sony MDR (Tandem/RFCOMM) headphones** across **Windows 10/11**, **Android 7.0 – 17**, and **Linux**.
 
 ### Downloads
 - **Windows 10/11:** `SpigenPulse.exe` — download and double-click (no Python, no terminal).
@@ -10,14 +10,14 @@ Native companion app for **Spigen Audio SA-HP P10 (`SA2403`)** wireless ANC head
 - **All Other Linux Distros:** `spigen-pulse-__TAG__-linux.tar.gz` — extract and run `install.sh`.
 - **Verification:** `SHA256SUMS.txt`
 
-### What's new in v1.0.2
-- **Desktop revamp (Linux + Windows):** responsive hero-left layout for wide/fullscreen windows; controls/settings move to the right panel. Simple Mode also adapts to wide windows.
-- **EQ fix:** hardware EQ sliders no longer snap back while adjusting; presets apply immediately.
-- **New screenshots + README:** refreshed screenshots and a full README overhaul with file-based install steps.
-- **Windows signing pipeline:** release CI now Authenticode-signs `SpigenPulse.exe` when `WINDOWS_CERT_PFX_BASE64` / `WINDOWS_CERT_PASSWORD` repository secrets are configured.
-- **Linux packaging fix:** release tarball/PKGBUILD/spec now include `web_ui/` and Windows host files.
+### What's new in v1.5.0
+- **Sound Pulse rebrand:** app/UI renamed to Sound Pulse while keeping package IDs and install compatibility.
+- **Sony MDR support (Linux/Windows/Android):** Sony mode with Tandem v1/v2 RFCOMM controls (ANC/ambient, EQ presets/clear bass, connection mode, auto power off, DSEE/speak-to-chat/wearing detection/voice guidance where supported), model-aware 2D hero art, and Sony diagnostics.
+- **UI polish:** refreshed Sony-inspired device layout, improved hero/stage behavior, and brand-aware web/desktop controls.
+- **Bug fixes:** fixed web duplicate Sony panel/IDs and brand-state animation/diagnostic leaks, serialized Sony RFCOMM command/ACK writes, hardened Android RFCOMM connect/cleanup state, and isolated GTK Sony mode from P10 UI/name state.
 
 ### Notes
 - The SA-HP P10 allows one active BLE GATT control connection at a time (`SA-HP P10-APP`). Close the phone app before connecting from Linux/Windows (or vice versa).
+- Sony controls require a paired Sony headset and OS Bluetooth support; feature availability depends on the model/protocol.
 - Windows SmartScreen warning appears only for unsigned builds. Configure a trusted Authenticode certificate in GitHub secrets to publish signed Windows releases.
 - The APK is signed; Android may ask once to allow installing from unknown sources.

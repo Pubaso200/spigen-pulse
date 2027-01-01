@@ -1,6 +1,22 @@
 # Changelog
 
-All notable changes to Spigen Pulse are documented here.
+All notable changes to Sound Pulse are documented here.
+
+## [1.5.0] - 2026-06-13
+
+### Added
+- **Sony MDR support (Linux/Windows/Android):** Sony mode with Tandem v1/v2 RFCOMM controls (ANC/ambient, EQ presets, clear bass, connection mode, auto power off, DSEE, speak-to-chat, wearing detection, voice guidance where supported).
+- **Model-aware 2D heroes:** Sony/Spigen hero artwork selection and refreshed device visuals.
+- **Windows Sony discovery fallback:** best-effort PowerShell/PnP paired-device scan when BlueZ discovery is unavailable.
+
+### Fixed
+- **Web UI:** removed duplicate Sony panel/IDs, made hero/battery/ANC animation/connect burst/diagnostics brand-aware, and fixed `heroPop` lerp sticking at 0.88 after model switches.
+- **Linux/GTK:** aligned mode setting with `device_pref`, isolated Sony mode from P10 hero/name/connect/stage state, and made system diagnostics/logs brand-aware.
+- **Sony RFCOMM:** serialized command/ACK writes and cleared stale connecting-socket refs on failed connect (Linux/Android).
+- **Android:** Sony mode UI state now owns connect/title/sub/battery/stage/diagnostics consistently; P10 controls are disabled in Sony mode.
+
+### Changed
+- App/UI branding updated to **Sound Pulse** (package IDs/binary names kept for compatibility).
 
 ## [1.0.2] - 2026-12-31
 

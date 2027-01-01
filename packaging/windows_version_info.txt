@@ -2,8 +2,8 @@
 # PyInstaller Windows Version Resource — Spigen Pulse (Developed by Asmit Upadhyay)
 VSVersionInfo(
   ffi=FixedFileInfo(
-    filevers=(1, 0, 1, 0),
-    prodvers=(1, 0, 1, 0),
+    filevers=(1, 5, 0, 0),
+    prodvers=(1, 5, 0, 0),
     mask=0x3f,
     flags=0x0,
     OS=0x40004,
@@ -17,13 +17,13 @@ VSVersionInfo(
         '040904B0',
         [
           StringStruct('CompanyName', 'Asmit Upadhyay'),
-          StringStruct('FileDescription', 'Spigen Pulse — SA-HP P10 Companion App'),
-          StringStruct('FileVersion', '1.0.2.0'),
+          StringStruct('FileDescription', 'Sound Pulse — Headphone Companion App'),
+          StringStruct('FileVersion', '1.5.0.0'),
           StringStruct('InternalName', 'SpigenPulse'),
           StringStruct('LegalCopyright', 'Copyright (c) 2026 Asmit Upadhyay'),
           StringStruct('OriginalFilename', 'SpigenPulse.exe'),
-          StringStruct('ProductName', 'Spigen Pulse'),
-          StringStruct('ProductVersion', '1.0.2.0'),
+          StringStruct('ProductName', 'Sound Pulse'),
+          StringStruct('ProductVersion', '1.5.0.0'),
         ]
       )
     ]),

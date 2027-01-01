@@ -18,7 +18,7 @@ if ($CheckOnly) {
     exit $LASTEXITCODE
 }
 
-Write-Host "Installing Spigen Pulse Windows dependencies..." -ForegroundColor Cyan
+Write-Host "Installing Sound Pulse Windows dependencies..." -ForegroundColor Cyan
 $PipArgs = @("-m", "pip", "install", "--upgrade", "-r", "$AppDir\requirements-windows.txt")
 if ($Python -eq "py") { & py -3 @PipArgs } else { & python @PipArgs }
 
@@ -29,9 +29,9 @@ if (-not $SkipShortcut) {
     $Sc.TargetPath = "$AppDir\run-windows.bat"
     $Sc.WorkingDirectory = $AppDir
     if (Test-Path "$AppDir\icon.ico") { $Sc.IconLocation = "$AppDir\icon.ico" }
-    $Sc.Description = "Spigen Pulse — Developed by Asmit Upadhyay"
+    $Sc.Description = "Sound Pulse — Developed by Asmit Upadhyay"
     $Sc.Save()
     Write-Host "Created Start Menu shortcut: $StartMenu" -ForegroundColor Green
 }
 
-Write-Host "`nDone! Run '.\run-windows.bat' or launch 'Spigen Pulse' from the Start Menu." -ForegroundColor Green
+Write-Host "`nDone! Run '.\run-windows.bat' or launch 'Sound Pulse' from the Start Menu." -ForegroundColor Green

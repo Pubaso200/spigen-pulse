@@ -61,7 +61,7 @@ class TestWinAppMain(unittest.TestCase):
         self.assertTrue(server.closed)
         self.assertIn(("start",), events)
         window = next(e for e in events if e[0] == "window")
-        self.assertEqual(window[1][0], "Spigen Pulse")
+        self.assertEqual(window[1][0], "Sound Pulse")
         self.assertEqual(window[1][1], "http://127.0.0.1:54321/")
 
     def test_missing_webview_falls_back_to_browser(self) -> None:

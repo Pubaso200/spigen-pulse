@@ -272,7 +272,7 @@ jobs:
           set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" assets/* --clobber
-            gh release edit "$TAG" --title "Spigen Pulse $TAG" --notes-file final-notes.md --latest
+            gh release edit "$TAG" --title "Sound Pulse $TAG" --notes-file final-notes.md --latest
           else
-            gh release create "$TAG" assets/* --title "Spigen Pulse $TAG" --notes-file final-notes.md --verify-tag --latest
+            gh release create "$TAG" assets/* --title "Sound Pulse $TAG" --notes-file final-notes.md --verify-tag --latest
           fi

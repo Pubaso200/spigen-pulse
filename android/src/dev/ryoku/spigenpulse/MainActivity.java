@@ -53,19 +53,38 @@ import java.util.Map;
  * Supports Android 7.0 (API 24) through Android 17 (API 37).
  * Developed by Asmit Upadhyay.
  */
-public final class MainActivity extends Activity implements BleController.Listener, A2dpCodecController.Listener {
+public final class MainActivity extends Activity implements BleController.Listener, A2dpCodecController.Listener, SonyRfcommController.Listener {
     private static final int REQ_BT_PERMS = 1001;
     private static final String PREFS = "spigen_pulse_prefs";
 
     private SharedPreferences prefs;
     private AudioManager audio;
     private BleController ble;
+    private SonyRfcommController sonyCtrl;
+    private SonyMdrCodec.SonyState sonyState = new SonyMdrCodec.SonyState();
     private A2dpCodecController codecController;
+    private TextView sonyStatusLbl;
+    private Button sonyConnBtn;
+    private Button sonyPowerBtn;
+    private final Map<String, Button> sonyAncBtns = new HashMap<>();
+    private ElasticSliderView sonyAsmSeek;
+    private TextView sonyAsmLbl;
+    private ElasticSliderView sonyCbSeek;
+    private TextView sonyCbLbl;
+    private Switch sonyVoiceSw;
+    private Switch sonyDseeSw;
+    private Switch sonySpeakSw;
+    private Switch sonyWearSw;
+    private Switch sonyVgSw;
+    private boolean sonySyncing = false;
     private ThemePalette theme;
     private RcspCodec.BleState bleState = new RcspCodec.BleState();
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private boolean simpleMode = false;
+    private boolean sonyMode = false;
+    private String sonyPreviewModel = "auto";
+    private Button sonyModeToggle;
     private boolean legacyMode = false;
     private boolean heroFloat = true;
     private boolean showParticles = true;
@@ -86,6 +105,7 @@ public final class MainActivity extends Activity implements BleController.Listen
     private LinearLayout navBar;
     private ElasticPillDock navDock;
     private ElasticPillDock ancDock;
+    private LinearLayout sonyCardRef;
     private LinearLayout ancCardRef;
     private String lastAncTopGroup = "off";
     private String lastHeaderStatus = "";
@@ -150,6 +170,8 @@ public final class MainActivity extends Activity implements BleController.Listen
 
         themeKey = prefs.getString("theme", "system");
         simpleMode = prefs.getBoolean("simple_mode", false);
+        sonyMode = prefs.getBoolean("sony_mode", false);
+        sonyPreviewModel = prefs.getString("sony_preview_model", "auto");
         legacyMode = prefs.getBoolean("legacy_mode", false);
         heroFloat = prefs.getBoolean("hero_float", true);
         showParticles = prefs.getBoolean("particles", true);
@@ -157,6 +179,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         MotionHub.setLegacy(legacyMode);
 
         ble = new BleController(this, this, prefs.getString("ble_mac_hint", ""));
+        sonyCtrl = new SonyRfcommController(this, this);
         codecController = new A2dpCodecController(this, this);
         rebuildUi();
         codecController.start();
@@ -179,11 +202,13 @@ public final class MainActivity extends Activity implements BleController.Listen
     protected void onDestroy() {
         super.onDestroy();
         main.removeCallbacksAndMessages(null);
+        cancelPendingEq();
         if (sparkOverlay != null) {
             sparkOverlay.clearAll();
             sparkOverlay = null;
         }
         if (ble != null) ble.close();
+        if (sonyCtrl != null) sonyCtrl.close();
         if (codecController != null) codecController.close();
     }
 
@@ -197,6 +222,8 @@ public final class MainActivity extends Activity implements BleController.Listen
         prefs.edit()
                 .putString("theme", themeKey)
                 .putBoolean("simple_mode", simpleMode)
+                .putBoolean("sony_mode", sonyMode)
+                .putString("sony_preview_model", sonyPreviewModel)
                 .putBoolean("legacy_mode", legacyMode)
                 .putBoolean("hero_float", heroFloat)
                 .putBoolean("particles", showParticles)
@@ -215,6 +242,7 @@ public final class MainActivity extends Activity implements BleController.Listen
     private void requestBlePermissionsAndStart() {
         if (hasBlePermissions()) {
             ble.start();
+            if (sonyCtrl != null) sonyCtrl.start();
             return;
         }
         String[] perms = Build.VERSION.SDK_INT >= 31
@@ -229,6 +257,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         if (requestCode == REQ_BT_PERMS) {
             if (hasBlePermissions()) {
                 ble.start();
+                if (sonyCtrl != null) sonyCtrl.start();
                 if (codecController != null) codecController.refresh();
             } else Toast.makeText(this, "Bluetooth permission is needed to connect SA-HP P10", Toast.LENGTH_LONG).show();
         }
@@ -237,6 +266,13 @@ public final class MainActivity extends Activity implements BleController.Listen
     @Override
     public void onCodecState(A2dpCodecController.CodecState st) {
         renderCodecState(st);
+    }
+
+    @Override
+    public void onSonyStateChanged(SonyMdrCodec.SonyState st) {
+        sonyState = st;
+        refreshHeroModel();
+        renderSonyState(st);
     }
 
     @Override
@@ -286,11 +322,28 @@ public final class MainActivity extends Activity implements BleController.Listen
         LinearLayout titleCol = new LinearLayout(this);
         titleCol.setOrientation(LinearLayout.VERTICAL);
         titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        titleCol.addView(label("SA-HP P10", 20, theme.fg, true, false));
-        headerStatus = label("Searching…", 12, theme.fgMuted, false, false);
+        titleCol.addView(label("Sound Pulse", 22, theme.fg, true, false));
+        headerStatus = label(sonyMode ? "Sony Mode · Searching…" : "SA-HP P10 · Searching…", 12, theme.fgMuted, false, false);
         headerStatus.setPadding(0, dp(1), 0, 0);
         titleCol.addView(headerStatus);
         header.addView(titleCol);
+
+        sonyModeToggle = makeGhostButton("Sony", new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                bounce(v, 0.88f);
+                sonyMode = !sonyMode;
+                savePrefs();
+                styleToggle(sonyModeToggle, sonyMode);
+                refreshHeroModel();
+                syncStateToUi();
+                renderSonyState(sonyState);
+            }
+        });
+        styleToggle(sonyModeToggle, sonyMode);
+        LinearLayout.LayoutParams smlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        smlp.rightMargin = dp(6);
+        header.addView(sonyModeToggle, smlp);
 
         simpleToggle = makeGhostButton("Simple", new View.OnClickListener() {
             @Override
@@ -339,11 +392,11 @@ public final class MainActivity extends Activity implements BleController.Listen
 
         View pHome = wrapScroll(buildHomeTab());
         View pEq = wrapScroll(buildEqTab());
-        View pButtons = wrapScroll(buildButtonsTab());
-        View pSettings = wrapScroll(buildSettingsTab());
+        View pDiscover = wrapScroll(buildDiscoverTab());
+        View pSettings = wrapScroll(buildMenuTab());
         tabPanels.put("home", pHome);
         tabPanels.put("eq", pEq);
-        tabPanels.put("buttons", pButtons);
+        tabPanels.put("discover", pDiscover);
         tabPanels.put("settings", pSettings);
         for (View v : tabPanels.values()) {
             panelHost.addView(v, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -367,10 +420,10 @@ public final class MainActivity extends Activity implements BleController.Listen
         );
         navDock.setLegacy(legacyMode);
         String[][] tabs = {
-                {"home", "Home"},
-                {"eq", "EQ"},
-                {"buttons", "Buttons"},
-                {"settings", "Settings"}
+                {"home", "My Device"},
+                {"eq", "Sound"},
+                {"discover", "Discover"},
+                {"settings", "Menu"}
         };
         for (final String[] t : tabs) {
             Button b = navDock.addItem(t[0], t[1], 1f, 12.5f, 10, new ElasticPillDock.OnSelect() {
@@ -676,8 +729,273 @@ public final class MainActivity extends Activity implements BleController.Listen
 
         addCard(col, codecCard, 12);
 
+        // Sony Sound Connect (Tandem MDR v1/v2 RFCOMM) card
+        LinearLayout sonyCard = makeCard();
+        sonyCardRef = sonyCard;
+        LinearLayout shdr = new LinearLayout(this);
+        shdr.setOrientation(LinearLayout.HORIZONTAL);
+        shdr.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout stc = new LinearLayout(this);
+        stc.setOrientation(LinearLayout.VERTICAL);
+        stc.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        stc.addView(label("Sony Sound Connect", 14, theme.fg, true, false));
+        sonyStatusLbl = label("Searching for paired Sony headphones…", 11.5f, theme.fgMuted, false, false);
+        stc.addView(sonyStatusLbl);
+        shdr.addView(stc);
+        sonyConnBtn = makeChipButton("Connect", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (!hasBlePermissions()) { requestBlePermissionsAndStart(); return; }
+                if (sonyState.connected) sonyCtrl.disconnect();
+                else sonyCtrl.reconnectNow();
+            }
+        });
+        shdr.addView(sonyConnBtn);
+        sonyPowerBtn = makeChipButton("Off", new View.OnClickListener() {
+            @Override public void onClick(View v) { sonyCtrl.powerOff(); }
+        });
+        sonyPowerBtn.setEnabled(false);
+        LinearLayout.LayoutParams splp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        splp.leftMargin = dp(6);
+        shdr.addView(sonyPowerBtn, splp);
+        sonyCard.addView(shdr);
+
+        LinearLayout sAncRow = new LinearLayout(this);
+        sAncRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams salp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        salp.topMargin = dp(10);
+        sonyAncBtns.clear();
+        String[][] sAncItems = {{"nc", "NC"}, {"off", "Off"}, {"asm", "Ambient"}};
+        for (int i = 0; i < sAncItems.length; i++) {
+            final String ak = sAncItems[i][0];
+            Button ab = makeChipButton(sAncItems[i][1], new View.OnClickListener() {
+                @Override public void onClick(View v) { sonyCtrl.setAnc(ak, null, null); }
+            });
+            ab.setEnabled(false);
+            sonyAncBtns.put(ak, ab);
+            LinearLayout.LayoutParams sblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) sblp.leftMargin = dp(6);
+            sAncRow.addView(ab, sblp);
+        }
+        sonyCard.addView(sAncRow, salp);
+
+        LinearLayout sAsmRow = new LinearLayout(this);
+        sAsmRow.setOrientation(LinearLayout.HORIZONTAL);
+        sAsmRow.setGravity(Gravity.CENTER_VERTICAL);
+        sAsmRow.setPadding(0, dp(8), 0, 0);
+        sAsmRow.addView(label("Ambient", 11.5f, theme.fgMuted, true, false));
+        sonyAsmSeek = new ElasticSliderView(this, theme, 20);
+        sonyAsmSeek.setProgress(10, false);
+        sonyAsmSeek.setEnabled(false);
+        sonyAsmSeek.setOnChangeListener(new ElasticSliderView.OnChange() {
+            @Override public void onProgressChanged(ElasticSliderView sb, int p, boolean fromUser) {
+                sonyAsmLbl.setText(String.valueOf(p));
+                if (fromUser && !sonySyncing && sonyState.connected) sonyCtrl.setAnc("asm", p, null);
+            }
+            @Override public void onStartTrackingTouch(ElasticSliderView sb) {}
+            @Override public void onStopTrackingTouch(ElasticSliderView sb) {}
+        });
+        sAsmRow.addView(sonyAsmSeek, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        sonyAsmLbl = label("10", 11.5f, theme.fg, true, true);
+        sAsmRow.addView(sonyAsmLbl);
+        sonyCard.addView(sAsmRow);
+
+        LinearLayout sCbRow = new LinearLayout(this);
+        sCbRow.setOrientation(LinearLayout.HORIZONTAL);
+        sCbRow.setGravity(Gravity.CENTER_VERTICAL);
+        sCbRow.setPadding(0, dp(4), 0, 0);
+        sCbRow.addView(label("Clear Bass", 11.5f, theme.fgMuted, true, false));
+        sonyCbSeek = new ElasticSliderView(this, theme, 20);
+        sonyCbSeek.setProgress(10, false);
+        sonyCbSeek.setEnabled(false);
+        sonyCbSeek.setOnChangeListener(new ElasticSliderView.OnChange() {
+            @Override public void onProgressChanged(ElasticSliderView sb, int p, boolean fromUser) {
+                int lv = p - 10;
+                sonyCbLbl.setText((lv > 0 ? "+" : "") + lv);
+                if (fromUser && !sonySyncing && sonyState.connected) sonyCtrl.setClearBass(lv);
+            }
+            @Override public void onStartTrackingTouch(ElasticSliderView sb) {}
+            @Override public void onStopTrackingTouch(ElasticSliderView sb) {}
+        });
+        sCbRow.addView(sonyCbSeek, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        sonyCbLbl = label("0", 11.5f, theme.fg, true, true);
+        sCbRow.addView(sonyCbLbl);
+        sonyCard.addView(sCbRow);
+
+        sonyVoiceSw = new Switch(this); tintSwitch(sonyVoiceSw); sonyVoiceSw.setEnabled(false);
+        sonyVoiceSw.setOnCheckedChangeListener((b, c) -> { if (!sonySyncing && sonyState.connected) sonyCtrl.setAnc(sonyState.ancMode, null, c); });
+        sonyCard.addView(wrapNamedSwitch("Focus on Voice", "Emphasize voices in Ambient mode", sonyVoiceSw));
+
+        sonyDseeSw = new Switch(this); tintSwitch(sonyDseeSw); sonyDseeSw.setEnabled(false);
+        sonyDseeSw.setOnCheckedChangeListener((b, c) -> { if (!sonySyncing && sonyState.connected) sonyCtrl.setDsee(c); });
+        sonyCard.addView(wrapNamedSwitch("DSEE Upscaling", "Restore compressed audio detail", sonyDseeSw));
+
+        sonySpeakSw = new Switch(this); tintSwitch(sonySpeakSw); sonySpeakSw.setEnabled(false);
+        sonySpeakSw.setOnCheckedChangeListener((b, c) -> { if (!sonySyncing && sonyState.connected) sonyCtrl.setSpeakToChat(c); });
+        sonyCard.addView(wrapNamedSwitch("Speak-to-Chat", "Pause audio when speaking", sonySpeakSw));
+
+        sonyWearSw = new Switch(this); tintSwitch(sonyWearSw); sonyWearSw.setEnabled(false);
+        sonyWearSw.setOnCheckedChangeListener((b, c) -> { if (!sonySyncing && sonyState.connected) sonyCtrl.setWearingDetection(c); });
+        sonyCard.addView(wrapNamedSwitch("Wearing Detection", "Auto-pause when removed", sonyWearSw));
+
+        sonyVgSw = new Switch(this); tintSwitch(sonyVgSw); sonyVgSw.setEnabled(false);
+        sonyVgSw.setOnCheckedChangeListener((b, c) -> { if (!sonySyncing && sonyState.connected) sonyCtrl.setVoiceGuidance(c); });
+        sonyCard.addView(wrapNamedSwitch("Voice Guidance", "Spoken battery & mode alerts", sonyVgSw));
+
+        HorizontalScrollView sPresetScroll = new HorizontalScrollView(this);
+        sPresetScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout sPresetRow = new LinearLayout(this);
+        sPresetRow.setOrientation(LinearLayout.HORIZONTAL);
+        sPresetRow.setPadding(0, dp(8), 0, 0);
+        for (int i = 0; i < SonyMdrCodec.EQ_PRESET_IDS.length; i++) {
+            final int pid = SonyMdrCodec.EQ_PRESET_IDS[i];
+            Button pb = makeChipButton(SonyMdrCodec.EQ_PRESET_NAMES[i], new View.OnClickListener() {
+                @Override public void onClick(View v) { if (sonyState.connected) sonyCtrl.setEqPreset(pid); }
+            });
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.rightMargin = dp(6);
+            sPresetRow.addView(pb, plp);
+        }
+        sPresetScroll.addView(sPresetRow);
+        sonyCard.addView(sPresetScroll);
+
+        // 2D Sony Headphone Model Preview Picker
+        Spinner modelSp = new Spinner(this);
+        String[] modelLabels = new String[SonyMdrCodec.HERO_KEYS.length + 1];
+        modelLabels[0] = "Hero: Auto-detect device";
+        int selModelIdx = 0;
+        for (int i = 0; i < SonyMdrCodec.HERO_KEYS.length; i++) {
+            modelLabels[i + 1] = "Hero: " + SonyMdrCodec.HERO_NAMES[i];
+            if (SonyMdrCodec.HERO_KEYS[i].equals(sonyPreviewModel)) selModelIdx = i + 1;
+        }
+        ArrayAdapter<String> mAd = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, modelLabels);
+        mAd.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        modelSp.setAdapter(mAd);
+        modelSp.setSelection(selModelIdx, false);
+        modelSp.setTag(selModelIdx);
+        modelSp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                Object prev = modelSp.getTag();
+                if (prev instanceof Integer && ((Integer) prev) == pos) return;
+                modelSp.setTag(pos);
+                sonyPreviewModel = pos == 0 ? "auto" : SonyMdrCodec.HERO_KEYS[pos - 1];
+                savePrefs();
+                refreshHeroModel();
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent) {}
+        });
+        LinearLayout.LayoutParams mplp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mplp.topMargin = dp(8);
+        sonyCard.addView(modelSp, mplp);
+        addCard(col, sonyCard, 12);
+
+        refreshHeroModel();
         if ("home".equals(activeTab)) animateHomeEntrance(col);
         return col;
+    }
+
+    private void refreshHeroModel() {
+        String a2dpName = "";
+        try {
+            if (hasBlePermissions()) {
+                android.bluetooth.BluetoothManager bm = (android.bluetooth.BluetoothManager) getSystemService(Context.BLUETOOTH_SERVICE);
+                android.bluetooth.BluetoothAdapter ad = bm != null ? bm.getAdapter() : null;
+                if (ad != null && ad.getBondedDevices() != null) {
+                    for (android.bluetooth.BluetoothDevice d : ad.getBondedDevices()) {
+                        String dn = d.getName();
+                        if (dn != null && SonyMdrCodec.isSonyName(dn)) {
+                            a2dpName = dn;
+                            break;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        boolean autoSony = (sonyState != null && sonyState.connected && !bleState.connected);
+        boolean effSony = sonyMode || autoSony;
+        String heroKey;
+        String displayName;
+        if (effSony) {
+            if (!"auto".equals(sonyPreviewModel)) {
+                heroKey = sonyPreviewModel;
+                displayName = SonyMdrCodec.heroDisplayName(heroKey);
+            } else {
+                String detected = (sonyState != null && !sonyState.name.isEmpty()) ? sonyState.name : a2dpName;
+                heroKey = SonyMdrCodec.matchHeroKey(detected, "wh_1000xm5");
+                displayName = SonyMdrCodec.heroDisplayName(heroKey);
+            }
+        } else {
+            heroKey = "spigen_p10";
+            displayName = "SA-HP P10";
+        }
+        if (heroStage != null) heroStage.setHeroKey(heroKey);
+        if (sHeroStage != null) sHeroStage.setHeroKey(heroKey);
+        if (ancCardRef != null) ancCardRef.setVisibility(effSony ? View.GONE : View.VISIBLE);
+        if (sonyCardRef != null) sonyCardRef.setVisibility(effSony ? View.VISIBLE : View.GONE);
+        if (effSony && headerStatus != null) {
+            headerStatus.setText(sonyState != null && sonyState.connected
+                    ? "● " + displayName + " · Sony Mode"
+                    : "○ " + displayName + " · Sony Mode");
+        }
+    }
+
+    private LinearLayout wrapNamedSwitch(String title, String sub, Switch sw) {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setGravity(Gravity.CENTER_VERTICAL);
+        r.setPadding(0, dp(6), 0, dp(6));
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        info.addView(label(title, 12.5f, theme.fg, true, false));
+        info.addView(label(sub, 10.5f, theme.fgMuted, false, false));
+        r.addView(info);
+        r.addView(sw);
+        return r;
+    }
+
+    private void renderSonyState(SonyMdrCodec.SonyState st) {
+        if (st == null || sonyStatusLbl == null) return;
+        sonySyncing = true;
+        try {
+            boolean conn = st.connected;
+            sonyConnBtn.setText(conn ? "Disconnect" : "Connect");
+            sonyPowerBtn.setEnabled(conn);
+            if (conn) {
+                StringBuilder sb = new StringBuilder();
+                sb.append(st.name.isEmpty() ? "Sony Headphones" : st.name).append(" · ").append(st.protocolVersion.toUpperCase());
+                if (!st.firmware.isEmpty()) sb.append(" · FW ").append(st.firmware);
+                if (!st.audioCodec.isEmpty()) sb.append(" · ").append(st.audioCodec);
+                if (st.batteryLeft >= 0 || st.batteryRight >= 0) {
+                    sb.append("\nL ").append(st.batteryLeft >= 0 ? st.batteryLeft + "%" : "—")
+                      .append(" · R ").append(st.batteryRight >= 0 ? st.batteryRight + "%" : "—");
+                    if (st.batteryCase >= 0) sb.append(" · Case ").append(st.batteryCase).append("%");
+                } else if (st.battery >= 0) {
+                    sb.append(" · ").append(st.battery).append("%").append(st.batteryCharging ? " ⚡" : "");
+                }
+                sonyStatusLbl.setText(sb.toString());
+            } else {
+                sonyStatusLbl.setText(st.statusText);
+            }
+            for (Map.Entry<String, Button> e : sonyAncBtns.entrySet()) {
+                e.getValue().setEnabled(conn);
+                styleChip(e.getValue(), e.getKey().equals(st.ancMode));
+            }
+            sonyAsmSeek.setEnabled(conn && "asm".equals(st.ancMode));
+            sonyAsmSeek.setProgress(st.asmLevel, false);
+            sonyAsmLbl.setText(String.valueOf(st.asmLevel));
+            sonyCbSeek.setEnabled(conn);
+            sonyCbSeek.setProgress(st.clearBass + 10, false);
+            sonyCbLbl.setText((st.clearBass > 0 ? "+" : "") + st.clearBass);
+            sonyVoiceSw.setEnabled(conn); sonyVoiceSw.setChecked(st.asmVoice);
+            sonyDseeSw.setEnabled(conn); sonyDseeSw.setChecked(st.dseeEnabled);
+            sonySpeakSw.setEnabled(conn); sonySpeakSw.setChecked(st.speakToChat);
+            sonyWearSw.setEnabled(conn); sonyWearSw.setChecked(st.wearingDetection);
+            sonyVgSw.setEnabled(conn); sonyVgSw.setChecked(st.voiceGuidance);
+        } finally {
+            sonySyncing = false;
+        }
     }
 
     private void renderCodecState(final A2dpCodecController.CodecState st) {
@@ -943,6 +1261,138 @@ public final class MainActivity extends Activity implements BleController.Listen
         return col;
     }
 
+
+    // ── Tab: Discover (Sony-inspired tips) ───────────────────────────────────
+
+    private LinearLayout buildDiscoverTab() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(20), dp(10), dp(20), dp(24));
+
+        col.addView(label("Discover", 24, theme.fg, true, false));
+        TextView sub = label("Get more out of your SA-HP P10", 13, theme.fgMuted, false, false);
+        sub.setPadding(0, dp(4), 0, dp(14));
+        col.addView(sub);
+
+        LinearLayout hero = makeCard();
+        if (theme.frosted) {
+            hero.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                    new int[]{0x334A8DFF, 0x22121A28}));
+        }
+        hero.addView(label("SPIGEN PULSE", 10, theme.accent, true, true));
+        TextView ht = label("Make your headphones yours.", 22, theme.fg, true, false);
+        ht.setPadding(0, dp(6), 0, dp(6));
+        hero.addView(ht);
+        hero.addView(label("Quick guides and feature tips for the Spigen Audio SA-HP P10.", 13, theme.fgMuted, false, false));
+        addCard(col, hero, 0);
+
+        String[][] tips = {
+            {"NOISE CONTROL", "Find the right ANC mode", "Adaptive adjusts automatically. Deep, Commuting, Indoor, and Anti-Wind target specific environments. Use Ambient Sound when you need to hear around you."},
+            {"EQUALIZER", "Shape your sound", "The 10-band DSP EQ is stored on the headset, so your tuning stays active even when you switch devices. Try Harman for a balanced reference."},
+            {"GAMING MODE", "Lower latency when it matters", "Gaming Mode reduces audio delay for games and videos. Toggle it from My Device when you need tighter sync."},
+            {"POWER", "Auto power off", "Set a sleep timer to save battery when you forget to turn the headphones off. The timer runs on the headset hardware."},
+            {"BUTTONS", "Remap hardware controls", "Assign what single/double/triple click and long press do on the MFB and volume buttons. Changes are written to the headset."},
+            {"SIMPLE MODE", "Big buttons, plain language", "Simple Mode turns the app into large, easy controls for noise, volume, and playback. Good for quick use or accessibility."}
+        };
+        for (String[] tip : tips) {
+            LinearLayout c = makeCard();
+            c.addView(label(tip[0], 10, theme.accent, true, true));
+            TextView tt = label(tip[1], 16, theme.fg, true, false);
+            tt.setPadding(0, dp(6), 0, dp(6));
+            c.addView(tt);
+            c.addView(label(tip[2], 13, theme.fgMuted, false, false));
+            addCard(col, c, 12);
+        }
+        return col;
+    }
+
+    private LinearLayout buildMenuTab() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(dp(20), dp(10), dp(20), dp(24));
+
+        col.addView(label("Menu", 24, theme.fg, true, false));
+        TextView sub = label("Settings, device info, and diagnostics", 13, theme.fgMuted, false, false);
+        sub.setPadding(0, dp(4), 0, dp(14));
+        col.addView(sub);
+
+        // Device info
+        LinearLayout infoCard = makeCard();
+        infoCard.addView(label("DEVICE", 10, theme.accent, true, true));
+        TextView it = label("Headphone Information", 16, theme.fg, true, false);
+        it.setPadding(0, dp(6), 0, dp(8));
+        infoCard.addView(it);
+        // dynamic rows inserted by syncStateToUi via sysInfoText; show a compact static header
+        TextView hint = label("Live details appear in Diagnostics below.", 12, theme.fgMuted, false, false);
+        infoCard.addView(hint);
+        addCard(col, infoCard, 0);
+
+        // Button remap
+        col.addView(label("Button Settings", 16, theme.fg, true, false));
+        TextView bh = label("Saved directly to headset memory", 12, theme.fgMuted, false, false);
+        bh.setPadding(0, dp(2), 0, dp(10));
+        col.addView(bh);
+        LinearLayout bcard = makeCard();
+        for (int i = 0; i < RcspCodec.REMAP_ROWS.length; i++) {
+            final RcspCodec.RemapRow row = RcspCodec.REMAP_ROWS[i];
+            LinearLayout r = new LinearLayout(this);
+            r.setOrientation(LinearLayout.HORIZONTAL);
+            r.setGravity(Gravity.CENTER_VERTICAL);
+            r.setPadding(0, dp(12), 0, dp(12));
+
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            info.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            info.addView(label(row.label, 14, theme.fg, true, false));
+            info.addView(label(row.gesture, 12, theme.fgMuted, false, false));
+            r.addView(info);
+
+            Spinner sp = new Spinner(this);
+            ArrayAdapter<String> ad = new ArrayAdapter<String>(this, android.R.layout.simple_spinner_item, RcspCodec.KEY_FN_LABELS) {
+                @Override
+                public View getView(int pos, View convert, ViewGroup parent) {
+                    TextView tv = (TextView) super.getView(pos, convert, parent);
+                    tv.setTextColor(theme.accent);
+                    tv.setTextSize(13);
+                    tv.setTypeface(Typeface.DEFAULT_BOLD);
+                    tv.setGravity(Gravity.END);
+                    return tv;
+                }
+            };
+            ad.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+            sp.setAdapter(ad);
+            int initIdx = fnIndex(row.defaultFn);
+            sp.setTag(initIdx);
+            sp.setSelection(initIdx, false);
+            sp.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+                @Override
+                public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                    Object prev = sp.getTag();
+                    if (prev instanceof Integer && ((Integer) prev) == pos) return;
+                    sp.setTag(pos);
+                    if (!syncing && bleState.connected) {
+                        ble.setKeyMapping(row.keyNum, row.action, RcspCodec.KEY_FN_IDS[pos]);
+                    }
+                }
+                @Override public void onNothingSelected(AdapterView<?> parent) {}
+            });
+            remapSpinners.put(row.keyNum + ":" + row.action, sp);
+            r.addView(sp);
+            bcard.addView(r);
+            if (i < RcspCodec.REMAP_ROWS.length - 1) bcard.addView(hairline());
+        }
+        addCard(col, bcard, 12);
+
+        // Settings (theme + sleep + diagnostics) from existing builder
+        LinearLayout settingsBlock = buildSettingsTab();
+        // move children from settingsBlock into col
+        while (settingsBlock.getChildCount() > 0) {
+            View child = settingsBlock.getChildAt(0);
+            settingsBlock.removeViewAt(0);
+            col.addView(child);
+        }
+        return col;
+    }
     // ── Tab 4: Settings + Sleep Timer + Collapsible Diagnostics ──────────────
 
     private LinearLayout buildSettingsTab() {
@@ -950,7 +1400,7 @@ public final class MainActivity extends Activity implements BleController.Listen
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(20), dp(10), dp(20), dp(24));
 
-        col.addView(label("Settings", 16, theme.fg, true, false));
+        col.addView(label("Appearance & App", 16, theme.fg, true, false));
 
         // 3x3 Theme Picker
         LinearLayout tc = makeCard();
@@ -1294,9 +1744,11 @@ public final class MainActivity extends Activity implements BleController.Listen
         syncing = true;
         try {
             RcspCodec.BleState st = bleState;
-            boolean connChanged = st.connected != lastConnForMotion;
-            lastConnForMotion = st.connected;
-            if (connChanged && st.connected && !legacyMode && sparkOverlay != null) {
+            SonyMdrCodec.SonyState sy = sonyState;
+            boolean isSonyUi = sonyMode;
+            boolean connChanged = (isSonyUi ? (sy != null && sy.connected) : st.connected) != lastConnForMotion;
+            lastConnForMotion = isSonyUi ? (sy != null && sy.connected) : st.connected;
+            if (connChanged && !legacyMode && sparkOverlay != null && lastConnForMotion) {
                 final View host = simpleMode ? sHeroStage : heroStage;
                 main.post(new Runnable() {
                     @Override
@@ -1307,9 +1759,28 @@ public final class MainActivity extends Activity implements BleController.Listen
                     }
                 });
             }
+
             String headerText;
             String homeText;
-            if (st.connected) {
+            if (isSonyUi) {
+                String sModel = "auto".equals(sonyPreviewModel)
+                        ? SonyMdrCodec.heroDisplayName(SonyMdrCodec.matchHeroKey(sy != null ? sy.name : "", "wh_1000xm5"))
+                        : SonyMdrCodec.heroDisplayName(sonyPreviewModel);
+                boolean sConn = sy != null && sy.connected;
+                headerText = (sConn ? "● " : "○ ") + sModel + " · Sony";
+                homeText = sConn ? (sy.statusText == null ? "Connected" : sy.statusText) : (sy != null && sy.statusText != null ? sy.statusText : "Sony Mode active");
+                headerStatus.setTextColor(sConn ? theme.accent : theme.fgMuted);
+                connBtn.setText(sConn ? "Disconnect" : "Connect");
+                sConnBtn.setText(sConn ? "Disconnect" : "Connect");
+                sTitle.setText(sConn ? "Sony Connected" : "Sony Ready");
+                int sBat = (sy != null) ? sy.battery : -1;
+                boolean sChg = sy != null && sy.batteryCharging;
+                sSub.setText(sBat >= 0 ? "Battery: " + sBat + "%" + (sChg ? " (Charging)" : "") : (sy != null ? sy.statusText : "Not connected"));
+                batRing.setBattery(sBat, sChg, legacyMode);
+                String sonyAncKey = (sy != null && "nc".equals(sy.ancMode)) ? "noise_cancelling" : ((sy != null && "asm".equals(sy.ancMode)) ? "transparency" : "off");
+                heroStage.setState(sConn, sonyAncKey);
+                sHeroStage.setState(sConn, sonyAncKey);
+            } else if (st.connected) {
                 String batPart = st.battery >= 0 ? (" · " + st.battery + "%" + (st.charging ? " ⚡" : "")) : "";
                 headerText = "● Connected" + batPart;
                 headerStatus.setTextColor(theme.accent);
@@ -1317,6 +1788,10 @@ public final class MainActivity extends Activity implements BleController.Listen
                 connBtn.setText("Disconnect");
                 sConnBtn.setText("Disconnect");
                 sTitle.setText("Connected");
+                sSub.setText(st.battery >= 0 ? "Battery: " + st.battery + "%" + (st.charging ? " (Charging)" : "") : st.statusText);
+                batRing.setBattery(st.battery, st.charging, legacyMode);
+                heroStage.setState(st.connected, st.ancKey);
+                sHeroStage.setState(st.connected, st.ancKey);
             } else {
                 headerText = "○ " + st.statusText;
                 headerStatus.setTextColor(theme.fgMuted);
@@ -1324,17 +1799,18 @@ public final class MainActivity extends Activity implements BleController.Listen
                 connBtn.setText("Connect");
                 sConnBtn.setText("Connect");
                 sTitle.setText("Headphones Ready");
+                sSub.setText(st.battery >= 0 ? "Battery: " + st.battery + "%" + (st.charging ? " (Charging)" : "") : st.statusText);
+                batRing.setBattery(st.battery, st.charging, legacyMode);
+                heroStage.setState(st.connected, st.ancKey);
+                sHeroStage.setState(st.connected, st.ancKey);
             }
             animateStatusText(headerStatus, headerText, lastHeaderStatus, connChanged);
             animateStatusText(homeStatus, homeText, lastHomeStatus, false);
             lastHeaderStatus = headerText;
             lastHomeStatus = homeText;
-            sSub.setText(st.battery >= 0 ? "Battery: " + st.battery + "%" + (st.charging ? " (Charging)" : "") : st.statusText);
 
-            batRing.setBattery(st.battery, st.charging, legacyMode);
-            heroStage.setState(st.connected, st.ancKey);
-            sHeroStage.setState(st.connected, st.ancKey);
-
+            // P10 controls (disabled in Sony mode)
+            boolean p10Ui = !isSonyUi;
             RcspCodec.AncMode m = RcspCodec.ancByKey(st.ancKey);
             String topGroup = "off".equals(st.ancKey) ? "off" : ("transparency".equals(st.ancKey) ? "transparency" : "anc");
             if ("anc".equals(topGroup)) lastAncGroup = st.ancKey;
@@ -1342,13 +1818,13 @@ public final class MainActivity extends Activity implements BleController.Listen
             boolean ancGroupChanged = !topGroup.equals(lastAncTopGroup);
             lastAncTopGroup = topGroup;
             if (ancDock != null) {
-                ancDock.setItemsEnabled(st.connected);
+                ancDock.setItemsEnabled(p10Ui && st.connected);
                 ancDock.select(topGroup, ancGroupChanged);
             }
             for (Map.Entry<String, Button> e : simpleAncBtns.entrySet()) {
                 boolean on = e.getKey().equals(topGroup);
                 Button b = e.getValue();
-                b.setEnabled(st.connected);
+                b.setEnabled(p10Ui && st.connected);
                 b.setTextColor(on ? theme.accentFg : theme.fg);
                 b.setBackground(roundRect(on ? theme.accent : theme.block, 16, on ? theme.accent : theme.border, 1));
                 if (on && ancGroupChanged) bounce(b, 0.90f);
@@ -1357,21 +1833,21 @@ public final class MainActivity extends Activity implements BleController.Listen
             sceneRow.setVisibility("anc".equals(topGroup) ? View.VISIBLE : View.GONE);
             levelRow.setVisibility(("anc".equals(topGroup) && m.hasLevels) ? View.VISIBLE : View.GONE);
             for (Map.Entry<String, Button> e : sceneBtns.entrySet()) {
-                e.getValue().setEnabled(st.connected);
+                e.getValue().setEnabled(p10Ui && st.connected);
                 styleChip(e.getValue(), e.getKey().equals(st.ancKey));
             }
             for (Map.Entry<Integer, Button> e : levelBtns.entrySet()) {
-                e.getValue().setEnabled(st.connected);
+                e.getValue().setEnabled(p10Ui && st.connected);
                 styleChip(e.getValue(), e.getKey() == st.ancLevel);
             }
-            ancDesc.setText(st.connected ? m.desc : "Connect your P10 to switch noise control");
+            ancDesc.setText(isSonyUi ? "Sony controls are in the Sony panel above." : (st.connected ? m.desc : "Connect your P10 to switch noise control"));
 
             gamingSwitch.setChecked(st.gamingMode);
-            gamingSwitch.setEnabled(st.connected);
+            gamingSwitch.setEnabled(p10Ui && st.connected);
 
             for (Map.Entry<Integer, Button> e : sleepBtns.entrySet()) {
                 Button b = e.getValue();
-                b.setEnabled(st.connected);
+                b.setEnabled(p10Ui && st.connected);
                 styleChip(b, e.getKey() == st.sleepMinutes);
             }
 
@@ -1379,7 +1855,7 @@ public final class MainActivity extends Activity implements BleController.Listen
             for (int i = 0; i < 10; i++) {
                 if (eqSeeks[i] != null) {
                     float g = st.eqGains[i];
-                    eqSeeks[i].setEnabled(st.connected);
+                    eqSeeks[i].setEnabled(p10Ui && st.connected);
                     eqSeeks[i].setProgress(Math.round(g * 2f) + 16, true);
                     eqValLbls[i].setText(RcspCodec.fmtDb(g));
                 }
@@ -1387,7 +1863,7 @@ public final class MainActivity extends Activity implements BleController.Listen
 
             for (Map.Entry<String, Spinner> e : remapSpinners.entrySet()) {
                 Spinner sp = e.getValue();
-                sp.setEnabled(st.connected);
+                sp.setEnabled(p10Ui && st.connected);
                 Integer fn = st.keyMap.get(e.getKey());
                 if (fn != null) {
                     int idx = fnIndex(fn);
@@ -1397,23 +1873,37 @@ public final class MainActivity extends Activity implements BleController.Listen
             }
 
             if (sysInfoText != null) {
-                sysInfoText.setText(
-                        "Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n" +
-                        "BLE MAC: " + (st.bleMac.isEmpty() ? "Searching…" : st.bleMac) + "\n" +
-                        "Firmware: " + (st.firmware.isEmpty() ? "—" : st.firmware) + "\n" +
-                        "ANC Raw: mode=" + st.ancModeRaw + " scene=" + st.ancSceneRaw + " level=" + st.ancLevel + "\n" +
-                        "Write UUID: " + (st.writeUuid.isEmpty() ? "—" : st.writeUuid) + "\n" +
-                        "Notify UUID: " + (st.notifyUuid.isEmpty() ? "—" : st.notifyUuid)
-                );
+                if (isSonyUi) {
+                    sysInfoText.setText(
+                            "Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n" +
+                            "Sony MAC: " + ((sy == null || sy.mac.isEmpty()) ? "—" : sy.mac) + "\n" +
+                            "Name: " + ((sy == null || sy.name.isEmpty()) ? "—" : sy.name) + "\n" +
+                            "Firmware: " + ((sy == null || sy.firmware.isEmpty()) ? "—" : sy.firmware) + "\n" +
+                            "Protocol: " + ((sy == null || sy.protocolVersion.isEmpty()) ? "—" : sy.protocolVersion.toUpperCase()) + "\n" +
+                            "Codec: " + ((sy == null || sy.audioCodec.isEmpty()) ? "—" : sy.audioCodec) + "\n" +
+                            "ANC: " + ((sy == null) ? "—" : sy.ancMode) + "\n" +
+                            "ASM Level: " + ((sy == null) ? "—" : String.valueOf(sy.asmLevel))
+                    );
+                } else {
+                    sysInfoText.setText(
+                            "Android: " + Build.VERSION.RELEASE + " (API " + Build.VERSION.SDK_INT + ")\n" +
+                            "BLE MAC: " + (st.bleMac.isEmpty() ? "Searching…" : st.bleMac) + "\n" +
+                            "Firmware: " + (st.firmware.isEmpty() ? "—" : st.firmware) + "\n" +
+                            "ANC Raw: mode=" + st.ancModeRaw + " scene=" + st.ancSceneRaw + " level=" + st.ancLevel + "\n" +
+                            "Write UUID: " + (st.writeUuid.isEmpty() ? "—" : st.writeUuid) + "\n" +
+                            "Notify UUID: " + (st.notifyUuid.isEmpty() ? "—" : st.notifyUuid)
+                    );
+                }
             }
             if (packetLogText != null) {
-                if (st.log.isEmpty()) packetLogText.setText("No BLE packets yet.");
+                java.util.List<String> lines = (isSonyUi && sy != null) ? sy.log : st.log;
+                if (lines == null || lines.isEmpty()) packetLogText.setText(isSonyUi ? "No Sony MDR packets yet." : "No BLE packets yet.");
                 else {
                     StringBuilder sb = new StringBuilder();
-                    int start = Math.max(0, st.log.size() - 10);
-                    for (int i = start; i < st.log.size(); i++) {
+                    int start = Math.max(0, lines.size() - 10);
+                    for (int i = start; i < lines.size(); i++) {
                         if (i > start) sb.append('\n');
-                        sb.append(st.log.get(i));
+                        sb.append(lines.get(i));
                     }
                     packetLogText.setText(sb.toString());
                 }
@@ -1494,8 +1984,10 @@ public final class MainActivity extends Activity implements BleController.Listen
         switch (key) {
             case "home": return 0;
             case "eq": return 1;
-            case "buttons": return 2;
+            case "discover": return 2;
             case "settings": return 3;
+            case "menu": return 3;
+            case "buttons": return 3;
             default: return 0;
         }
     }
@@ -1634,6 +2126,15 @@ public final class MainActivity extends Activity implements BleController.Listen
     }
 
     private void toggleConnect() {
+        if (sonyMode) {
+            if (!hasBlePermissions()) {
+                requestBlePermissionsAndStart();
+                return;
+            }
+            if (sonyState != null && sonyState.connected) sonyCtrl.disconnect();
+            else sonyCtrl.reconnectNow();
+            return;
+        }
         if (!hasBlePermissions()) {
             requestBlePermissionsAndStart();
             return;

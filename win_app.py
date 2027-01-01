@@ -28,9 +28,11 @@ if str(APP_DIR) not in sys.path:
 
 import deps
 import rcsp
+import sony_mdr
 import themes
 import win_audio
 from ble_winrt import BleakSpigenController
+from sony_ctrl import SonyRfcommController
 
 WEB_DIR = APP_DIR / "web_ui"
 
@@ -55,6 +57,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "harman_overlay": True,
     "poll_rate": "balanced",
     "ble_mac_hint": "",
+    "sony_mac_hint": "",
+    "device_pref": "auto",
+    "sony_preview_model": "auto",
 }
 
 
@@ -124,7 +129,9 @@ class PulseBridge:
             self.settings["ble_mac_hint"] = hint_mac.strip().upper()
         self.token = secrets.token_urlsafe(24)
         self.ble_state = rcsp.BleState()
+        self.sony_state = sony_mdr.SonyState()
         self.ble = BleakSpigenController(self._on_ble_change, hint_mac=str(self.settings.get("ble_mac_hint", "")))
+        self.sony = SonyRfcommController(self._on_sony_change, hint_mac=str(self.settings.get("sony_mac_hint", "")))
 
     def _on_ble_change(self, snap: rcsp.BleState) -> None:
         with self._lock:
@@ -133,12 +140,21 @@ class PulseBridge:
                 self.settings["ble_mac_hint"] = snap.ble_mac
                 save_settings(self.settings)
 
+    def _on_sony_change(self, snap: sony_mdr.SonyState) -> None:
+        with self._lock:
+            self.sony_state = snap
+            if snap.mac and snap.mac != self.settings.get("sony_mac_hint"):
+                self.settings["sony_mac_hint"] = snap.mac
+                save_settings(self.settings)
+
     def start_ble(self) -> None:
         self.ble.start()
+        self.sony.start()
 
     def get_state(self) -> dict[str, Any]:
         with self._lock:
             st = self.ble_state.clone()
+            sy = self.sony_state.clone()
             cfg = dict(self.settings)
         audio = win_audio.get_audio_state()
         sys_theme = themes.build_system_theme()
@@ -147,7 +163,28 @@ class PulseBridge:
             for t in themes.THEMES
         ]
         active_key = str(cfg.get("theme", "system"))
+        pref = str(cfg.get("device_pref", "auto"))
+        sink_name = str(audio.get("sink_name") or "")
+        sink_is_sony = sony_mdr.is_sony_device_name(sink_name)
+        if pref == "sony":
+            active_brand = "sony"
+        elif pref == "spigen":
+            active_brand = "spigen"
+        else:
+            active_brand = "sony" if ((sy.connected or sink_is_sony) and not st.connected) else "spigen"
         active_theme = theme_to_dict(themes.resolve_theme(active_key))
+        sony_preview = str(cfg.get("sony_preview_model", "auto"))
+        if active_brand == "sony":
+            if sony_preview != "auto" and sony_preview in sony_mdr.MODEL_HERO_BY_KEY:
+                active_hero = sony_mdr.MODEL_HERO_BY_KEY[sony_preview]
+            else:
+                detected_name = sy.name or (sink_name if sink_is_sony else "")
+                active_hero = sony_mdr.match_model_hero(detected_name, fallback_key="wh_1000xm5")
+        else:
+            active_hero = sony_mdr.MODEL_HERO_BY_KEY["spigen_p10"]
+        hero_img_key = "wh_1000xm4" if active_hero.key == "wh_1000xm3" else active_hero.key
+        hero_path = APP_DIR / "heroes" / f"{hero_img_key}.png"
+        hero_url = f"/heroes/{hero_img_key}.png" if hero_path.is_file() else "/hero.png"
         return {
             "app": rcsp.APP_NAME,
             "version": rcsp.APP_VERSION,
@@ -155,9 +192,79 @@ class PulseBridge:
             "platform": sys.platform,
             "token": self.token,
             "settings": cfg,
+            "active_brand": active_brand,
+            "active_hero": {
+                "key": active_hero.key,
+                "display_name": active_hero.display_name,
+                "form_factor": active_hero.form_factor,
+                "image_url": hero_url,
+                "primary": active_hero.primary,
+                "secondary": active_hero.secondary,
+                "accent": active_hero.accent,
+                "desc": active_hero.desc,
+            },
+            "model_heroes": [
+                {
+                    "key": m.key,
+                    "display_name": m.display_name,
+                    "form_factor": m.form_factor,
+                    "primary": m.primary,
+                    "secondary": m.secondary,
+                    "accent": m.accent,
+                    "desc": m.desc,
+                }
+                for m in sony_mdr.SONY_MODEL_HEROES
+            ],
             "theme": active_theme,
             "themes": all_themes,
             "audio": audio,
+            "sony": {
+                "connected": sy.connected,
+                "connecting": sy.connecting,
+                "status_text": sy.status_text,
+                "mac": sy.mac,
+                "name": sy.name or "Sony Headphones",
+                "firmware": sy.firmware,
+                "protocol_version": sy.protocol_version,
+                "battery": sy.battery,
+                "battery_charging": sy.battery_charging,
+                "battery_left": sy.battery_left,
+                "left_charging": sy.left_charging,
+                "battery_right": sy.battery_right,
+                "right_charging": sy.right_charging,
+                "battery_case": sy.battery_case,
+                "case_charging": sy.case_charging,
+                "anc_mode": sy.anc_mode,
+                "asm_level": sy.asm_level,
+                "asm_voice": sy.asm_voice,
+                "eq_preset_id": sy.eq_preset_id,
+                "eq_bands": sy.eq_bands,
+                "clear_bass": sy.clear_bass,
+                "has_clear_bass": sy.has_clear_bass,
+                "audio_codec": sy.audio_codec,
+                "connection_mode": sy.connection_mode,
+                "dsee_enabled": sy.dsee_enabled,
+                "speak_to_chat": sy.speak_to_chat,
+                "wearing_detection": sy.wearing_detection,
+                "auto_power_off": sy.auto_power_off,
+                "voice_guidance": sy.voice_guidance,
+                "capabilities": sy.capabilities,
+                "tx_rx_log": sy.tx_rx_log[-12:],
+            },
+            "sony_meta": {
+                "eq_presets": [
+                    {"id": pid, "name": sony_mdr.EQ_PRESET_NAMES.get(pid, f"0x{pid:02X}")}
+                    for pid in sony_mdr.EQ_PRESET_UI_ORDER
+                ],
+                "auto_power_off": [
+                    {"minutes": m, "label": lbl}
+                    for m, lbl in sony_mdr.AUTO_POWER_OFF_OPTIONS
+                ],
+                "connection_modes": [
+                    {"id": k, "label": v}
+                    for k, v in sony_mdr.PRIOR_MODE_NAMES.items()
+                ],
+            },
             "ble": {
                 "connected": st.connected,
                 "connecting": st.connecting,
@@ -241,6 +348,46 @@ class PulseBridge:
             win_audio.media_action(str(payload.get("verb", "")))
         elif action == "open_settings":
             win_audio.open_system_settings(str(payload.get("target", "sound")))
+        elif action == "sony_connect":
+            mac = str(payload.get("mac") or "").strip()
+            if not mac:
+                with self._lock:
+                    mac = str(self.settings.get("sony_mac_hint") or self.sony_state.mac or "")
+            self.sony.reconnect_now(mac)
+        elif action == "sony_disconnect":
+            self.sony.disconnect()
+        elif action == "sony_refresh":
+            self.sony.refresh_hardware()
+        elif action == "sony_anc":
+            self.sony.set_anc(
+                str(payload.get("mode", "off")),
+                int(payload["asm_level"]) if payload.get("asm_level") is not None else None,
+                bool(payload["asm_voice"]) if payload.get("asm_voice") is not None else None,
+            )
+        elif action == "sony_eq_preset":
+            bands = payload.get("bands")
+            self.sony.set_eq_preset(
+                int(payload.get("preset_id", 0)),
+                [int(b) for b in bands] if isinstance(bands, list) else None,
+            )
+        elif action == "sony_clear_bass":
+            self.sony.set_clear_bass(int(payload.get("level", 0)))
+        elif action == "sony_dsee":
+            self.sony.set_dsee(bool(payload.get("enabled", False)))
+        elif action == "sony_speak_to_chat":
+            self.sony.set_speak_to_chat(bool(payload.get("enabled", False)))
+        elif action == "sony_wearing_detection":
+            self.sony.set_wearing_detection(bool(payload.get("enabled", False)))
+        elif action == "sony_auto_power_off":
+            self.sony.set_auto_power_off(int(payload.get("minutes", 0)))
+        elif action == "sony_connection_mode":
+            self.sony.set_connection_mode(int(payload.get("mode", 0)))
+        elif action == "sony_voice_guidance":
+            self.sony.set_voice_guidance(bool(payload.get("enabled", True)))
+        elif action == "sony_playback":
+            self.sony.playback(str(payload.get("verb", "")))
+        elif action == "sony_power_off":
+            self.sony.power_off()
         elif action == "settings":
             updates = payload.get("updates", {})
             if isinstance(updates, dict):
@@ -261,6 +408,7 @@ class PulseBridge:
 
     def close(self) -> None:
         self.ble.close()
+        self.sony.close()
 
 
 def _make_handler(bridge: PulseBridge):
@@ -291,6 +439,12 @@ def _make_handler(bridge: PulseBridge):
                 self._send_json(200, bridge.get_state())
                 return
             entry = STATIC_FILES.get(path)
+            if not entry and path.startswith("/heroes/") and path.endswith(".png"):
+                fname = path.rsplit("/", 1)[-1]
+                if fname.replace("_", "").replace(".png", "").isalnum():
+                    cand = APP_DIR / "heroes" / fname
+                    if cand.is_file():
+                        entry = (cand, "image/png")
             if not entry:
                 self.send_error(404)
                 return
@@ -372,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
             import webview
 
             webview.create_window(
-                "Spigen Pulse",
+                "Sound Pulse",
                 url,
                 width=840,
                 height=780,
@@ -383,7 +537,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         except Exception:
             webbrowser.open(url)
-            print(f"Spigen Pulse opened in browser: {url} (Press Ctrl+C to quit)")
+            print(f"Sound Pulse opened in browser: {url} (Press Ctrl+C to quit)")
             threading.Event().wait()
             return 0
     except KeyboardInterrupt:

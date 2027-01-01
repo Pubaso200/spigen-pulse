@@ -1,9 +1,9 @@
 Name:           spigen-pulse
-Version:        1.0.2
+Version:        1.5.0
 Release:        1%{?dist}
 Summary:        Native Linux GTK4/Libadwaita companion app for Spigen Audio SA-HP P10
 License:        MIT
-URL:            https://github.com/Pubaso200/spigen-pulse
+URL:            https://github.com/Pubaso200/sound-pulse
 Source0:        %{url}/releases/download/v%{version}/spigen-pulse-v%{version}-linux.tar.gz
 BuildArch:      noarch
 
@@ -38,8 +38,8 @@ install -Dm755 spigen-pulse %{buildroot}%{_bindir}/spigen-pulse
 install -Dm644 /dev/stdin %{buildroot}%{_datadir}/applications/spigen-pulse.desktop <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Spigen Pulse
-Comment=Companion app for Spigen Audio SA-HP P10 headphones
+Name=Sound Pulse
+Comment=Companion app for Spigen SA-HP P10 and Sony MDR headphones
 Exec=spigen-pulse
 Icon=spigen-pulse
 Terminal=false

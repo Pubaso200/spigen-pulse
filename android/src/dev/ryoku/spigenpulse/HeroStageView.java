@@ -51,9 +51,29 @@ public final class HeroStageView extends View {
     private float glowRadius = -1f;
 
     private int activePointer = -1;
+    private String heroKey = "spigen_p10";
+    private float popScale = 1f;
+    private final android.content.Context appCtx;
+
+    public void setHeroKey(String key) {
+        if (key == null || key.isEmpty()) key = "spigen_p10";
+        String imgKey = "wh_1000xm3".equals(key) ? "wh_1000xm4" : key;
+        if (imgKey.equals(heroKey) && hero != null) return;
+        heroKey = imgKey;
+        try {
+            int resId = appCtx.getResources().getIdentifier("hero_" + imgKey, "drawable", appCtx.getPackageName());
+            if (resId == 0) resId = R.drawable.hero;
+            hero = BitmapFactory.decodeResource(appCtx.getResources(), resId);
+        } catch (Throwable ignored) {
+            try { hero = BitmapFactory.decodeResource(appCtx.getResources(), R.drawable.hero); } catch (Throwable ignored2) {}
+        }
+        if (!legacy && !MotionHub.isLegacy()) popScale = 0.88f;
+        invalidate();
+    }
 
     public HeroStageView(Context ctx, ThemePalette theme) {
         super(ctx);
+        this.appCtx = ctx.getApplicationContext();
         this.theme = theme;
         this.density = ctx.getResources().getDisplayMetrics().density;
         try {
@@ -169,10 +189,8 @@ public final class HeroStageView extends View {
                 if (w <= 0 || h <= 0) break;
                 float rawX = (ev.getX(idx) - w / 2f) / (w * 0.34f);
                 float rawY = (ev.getY(idx) - h / 2f) / (h * 0.34f);
-                float nx = Springs.rubber(rawX, 1.25f);
-                float ny = Springs.rubber(rawY, 1.25f);
-                tiltX.configure(260f, 0.52f).to(nx);
-                tiltY.configure(260f, 0.52f).to(ny);
+                tiltX.configure(260f, 0.52f).to(Springs.rubber(rawX, 1.25f));
+                tiltY.configure(260f, 0.52f).to(Springs.rubber(rawY, 1.25f));
                 break;
             }
             case MotionEvent.ACTION_UP:
@@ -454,27 +472,30 @@ public final class HeroStageView extends View {
             }
         }
 
-        // Real SA-HP P10 product photo — spring pop, tilt and squash/stretch
+        // Crisp 2D studio product photo matched to the connected headphone model
         if (hero != null) {
-            float sz = Math.min(w, h) * 0.80f;
-            float bob = (!legacy && heroFloat && connected) ? (float) Math.sin(phase * 0.72f) * dp(2.4f) : 0f;
-            float cs = legacy ? 1f : connScale.value;
+            if (!legacy && Math.abs(1f - popScale) > 0.002f) {
+                popScale = lerp(popScale, 1f, 0.016f, 10f);
+            } else if (legacy) {
+                popScale = 1f;
+            }
+            float maxSz = Math.min(w, h) * 0.80f;
+            float iw = hero.getWidth(), ih = hero.getHeight();
+            float ratio = ih > 0 ? iw / ih : 1f;
+            float dw = ratio >= 1f ? maxSz : maxSz * ratio;
+            float dh = ratio >= 1f ? maxSz / ratio : maxSz;
+            float bob = (!legacy && heroFloat) ? (float) Math.sin(phase * 0.72f) * dp(2.4f) : 0f;
+            float cs = legacy ? 1f : (connScale.value * popScale);
             float sq = legacy ? 0f : squash.value;
             float tx = legacy ? 0f : tiltX.value;
             float ty = legacy ? 0f : tiltY.value;
-            float scaleA = cs * (1f + 0.060f * sq);
-            float scaleB = cs * (1f - 0.060f * sq);
-            float rot = tx * 7.5f;
-            float dx = tx * dp(5f);
-            float dy = ty * dp(4.5f) + bob;
 
             c.save();
-            c.translate(cx + dx, cy + dy);
-            if (Math.abs(rot) > 0.05f) c.rotate(rot);
-            c.scale(scaleA, scaleB);
-            imgRect.set(-sz / 2f, -sz / 2f, sz / 2f, sz / 2f);
+            c.translate(cx + tx * dp(4f), cy + ty * dp(4f) + bob);
+            c.scale(cs * (1f + 0.05f * sq), cs * (1f - 0.05f * sq));
+            imgRect.set(-dw / 2f, -dh / 2f, dw / 2f, dh / 2f);
             paint.setStyle(Paint.Style.FILL);
-            paint.setAlpha(Math.round((0.46f + 0.52f * connBlend) * 255));
+            paint.setAlpha(Math.round((0.52f + 0.48f * connBlend) * 255));
             c.drawBitmap(hero, null, imgRect, paint);
             paint.setAlpha(255);
             c.restore();

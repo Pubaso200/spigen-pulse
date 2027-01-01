@@ -87,6 +87,8 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk, Pango
 
 import backend
 import ble_ctrl
+import sony_ctrl
+import sony_mdr
 import themes
 
 DEFAULT_SETTINGS: dict = {
@@ -225,8 +227,66 @@ class HeadphoneStage(Gtk.DrawingArea):
         self._ripple = 1.0
         self._conn_burst = 1.0
         self._was_connected = False
-        self._hero = _load_hero_surface(int(size * 0.85))
+        self.model = sony_mdr.MODEL_HERO_BY_KEY["spigen_p10"]
+        self._hero_key = "spigen_p10"
+        self._pop_scale = 1.0
+        self._hero_cache: dict[str, cairo.ImageSurface | None] = {}
+        self._hero = self._get_hero_surface("spigen_p10")
         self.set_draw_func(self._draw)
+
+    def _get_hero_surface(self, key: str):
+        img_key = "wh_1000xm4" if key == "wh_1000xm3" else key
+        if img_key in self._hero_cache:
+            return self._hero_cache[img_key]
+        path = APP_DIR / "heroes" / f"{img_key}.png"
+        if not path.is_file():
+            path = APP_DIR / "hero.png"
+        surf = None
+        if path.is_file():
+            try:
+                sz = int(self._size * 0.82)
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(path), sz, sz, True)
+                if not pb.get_has_alpha():
+                    pb = pb.add_alpha(False, 0, 0, 0)
+                pw, ph, rs = pb.get_width(), pb.get_height(), pb.get_rowstride()
+                raw = bytearray(pb.get_pixels())
+                # Convert GdkPixbuf RGBA -> Cairo pre-multiplied BGRA (little-endian ARGB32)
+                for off in range(0, ph * rs, rs):
+                    for x in range(pw):
+                        i = off + x * 4
+                        r, g, b, a = raw[i], raw[i + 1], raw[i + 2], raw[i + 3]
+                        if a == 255:
+                            raw[i], raw[i + 1], raw[i + 2], raw[i + 3] = b, g, r, 255
+                        elif a == 0:
+                            raw[i] = raw[i + 1] = raw[i + 2] = raw[i + 3] = 0
+                        else:
+                            af = a / 255.0
+                            raw[i] = int(b * af)
+                            raw[i + 1] = int(g * af)
+                            raw[i + 2] = int(r * af)
+                            raw[i + 3] = a
+                stride = cairo.ImageSurface.format_stride_for_width(cairo.FORMAT_ARGB32, pw)
+                if stride == rs:
+                    surf = cairo.ImageSurface.create_for_data(raw, cairo.FORMAT_ARGB32, pw, ph, stride)
+                else:
+                    buf = bytearray(stride * ph)
+                    row_bytes = pw * 4
+                    for y in range(ph):
+                        buf[y * stride:y * stride + row_bytes] = raw[y * rs:y * rs + row_bytes]
+                    surf = cairo.ImageSurface.create_for_data(buf, cairo.FORMAT_ARGB32, pw, ph, stride)
+            except Exception:
+                surf = None
+        self._hero_cache[img_key] = surf
+        return surf
+
+    def set_model(self, model: sony_mdr.ModelHeroDef) -> None:
+        if model.key != self._hero_key:
+            self.model = model
+            self._hero_key = model.key
+            self._hero = self._get_hero_surface(model.key)
+            if not self.legacy:
+                self._pop_scale = 0.88
+            self.queue_draw()
 
     def set_theme(self, theme: themes.Theme) -> None:
         self.theme = theme
@@ -310,6 +370,7 @@ class HeadphoneStage(Gtk.DrawingArea):
             self._ripple = min(1.0, self._ripple + dt * 1.45)
         if bursting:
             self._conn_burst = min(1.0, self._conn_burst + dt * 1.15)
+        self._pop_scale += (1.0 - self._pop_scale) * (1.0 - math.exp(-10.0 * dt))
 
         self.queue_draw()
         return True
@@ -476,14 +537,19 @@ class HeadphoneStage(Gtk.DrawingArea):
                 ctx.stroke()
             ctx.set_dash([])
 
-        # ── Real SA-HP P10 Product Photo with gentle floating motion ─────────
+        # ── Real 2D Product Photo with gentle floating motion & model swap pop ──
         if self._hero is not None:
             hw, hh = self._hero.get_width(), self._hero.get_height()
             bob = 0.0
             if not self.legacy and self.hero_float and self.connected:
                 bob = math.sin(self._phase * 0.72) * 2.4 * self.intensity
-            ctx.set_source_surface(self._hero, cx - hw / 2, cy - hh / 2 + bob)
-            ctx.paint_with_alpha(0.46 + 0.52 * self._conn_blend)
+            sc = 1.0 if self.legacy else self._pop_scale
+            ctx.save()
+            ctx.translate(cx, cy + bob)
+            ctx.scale(sc, sc)
+            ctx.set_source_surface(self._hero, -hw / 2, -hh / 2)
+            ctx.paint_with_alpha(0.52 + 0.48 * self._conn_blend)
+            ctx.restore()
 
 
 class BatteryRing(Gtk.DrawingArea):
@@ -786,7 +852,7 @@ class EqCurveGraph(Gtk.DrawingArea):
 
 class SpigenPulseWindow(Adw.ApplicationWindow):
     def __init__(self, app: Adw.Application, css_provider: Gtk.CssProvider) -> None:
-        super().__init__(application=app, title="Spigen Pulse")
+        super().__init__(application=app, title="Sound Pulse")
         Gtk.Window.set_default_icon_name("spigen-pulse")
         self.set_icon_name("spigen-pulse")
         self.set_default_size(820, 760)
@@ -813,6 +879,10 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         self.snap = backend.DeviceSnapshot()
         self.ble_state = ble_ctrl.BleState()
         self.ble = ble_ctrl.SpigenBleController(self._on_ble_state, hint_mac=ble_hint)
+        sony_hint = str(self.settings.get("sony_mac_hint", "")).strip().upper()
+        self.sony_state = sony_mdr.SonyState()
+        self.sony = sony_ctrl.SonyRfcommController(self._on_sony_state, hint_mac=sony_hint)
+        self._sony_syncing = False
 
         self._polling = False
         self._syncing = False
@@ -876,10 +946,18 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         header.set_show_title(False)
 
         brand = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        brand.append(_lbl("SPIGEN PULSE", "sp-brand"))
-        brand.append(_lbl("SA-HP P10", "sp-brand-sub"))
-        brand.set_tooltip_text("Spigen Pulse — Developed by Asmit Upadhyay")
+        brand.append(_lbl("SOUND PULSE", "sp-brand"))
+        self.brand_sub_lbl = _lbl("SA-HP P10", "sp-brand-sub")
+        brand.append(self.brand_sub_lbl)
+        brand.set_tooltip_text("Sound Pulse — Developed by Asmit Upadhyay")
         header.pack_start(brand)
+
+        self.sony_mode_toggle = Gtk.ToggleButton(label="Sony Mode")
+        self.sony_mode_toggle.add_css_class("sp-simple-toggle")
+        _pref = str(self.settings.get("device_pref", "sony" if self.settings.get("sony_mode") else "spigen"))
+        self.sony_mode_toggle.set_active(_pref == "sony")
+        self.sony_mode_toggle.set_tooltip_text("Switch UI & 3D hero to Sony Sound Connect headphones")
+        self.sony_mode_toggle.connect("toggled", self._on_sony_mode_toggled)
 
         self.simple_toggle = Gtk.ToggleButton(label="Simple")
         self.simple_toggle.add_css_class("sp-simple-toggle")
@@ -892,6 +970,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         self.refresh_btn.connect("clicked", self._on_refresh)
 
         right = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        right.append(self.sony_mode_toggle)
         right.append(self.simple_toggle)
         right.append(self.refresh_btn)
         header.pack_end(right)
@@ -910,6 +989,9 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         self.connect("map", self._on_window_mapped)
 
         self.ble.start()
+        self.sony.start()
+        self._refresh_active_hero_model()
+        self._apply_mode_visibility()
         self._request_poll(deep=True)
         self._restart_poll_timer()
         self._sync_tick_callback()
@@ -1402,9 +1484,10 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         tab_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         tab_bar.add_css_class("sp-tab-bar")
         for key, label in [
-            ("control", "Control"),
-            ("eq", "Hardware EQ"),
+            ("control", "My Device"),
+            ("eq", "Sound"),
             ("buttons", "Buttons"),
+            ("discover", "Discover"),
             ("settings", "Settings"),
             ("system", "System"),
         ]:
@@ -1425,6 +1508,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         self.pro_stack.add_named(self._build_control_tab(), "control")
         self.pro_stack.add_named(self._build_eq_tab(), "eq")
         self.pro_stack.add_named(self._build_buttons_tab(), "buttons")
+        self.pro_stack.add_named(self._build_discover_tab(), "discover")
         self.pro_stack.add_named(self._build_settings_tab(), "settings")
         self.pro_stack.add_named(self._build_system_tab(), "system")
         self.surface_panel.append(self.pro_stack)
@@ -1476,6 +1560,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         br.append(self.bal_scale); br.append(self.bal_lbl); br.append(cb)
         vc.append(br)
         box.append(vc)
+        self.p10_volume_card = vc
 
         gc = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         gc.add_css_class("sp-row-block")
@@ -1487,6 +1572,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         self.gaming_switch.connect("state-set", self._on_gaming_toggled)
         gc.append(self.gaming_switch)
         box.append(gc)
+        self.p10_gaming_card = gc
 
         cc = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         cc.add_css_class("sp-row-block")
@@ -1498,6 +1584,110 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         self.codec_flow.set_homogeneous(True)
         cc.append(self.codec_flow)
         box.append(cc)
+        self.p10_codec_card = cc
+
+        # Sony Sound Connect (Tandem MDR v1/v2 RFCOMM) card
+        sc_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        sc_card.add_css_class("sp-row-block")
+        sc_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        sc_hdr.append(_lbl("SONY SOUND CONNECT · MDR v1/v2", "sp-eyebrow"))
+        sc_sp = Gtk.Box(); sc_sp.set_hexpand(True); sc_hdr.append(sc_sp)
+        self.sony_conn_btn = Gtk.Button(label="Connect Sony")
+        self.sony_conn_btn.add_css_class("sp-ghost-btn")
+        self.sony_conn_btn.connect("clicked", self._on_sony_connect_clicked)
+        sc_hdr.append(self.sony_conn_btn)
+        self.sony_power_btn = Gtk.Button(label="Power Off")
+        self.sony_power_btn.add_css_class("sp-ghost-btn")
+        self.sony_power_btn.set_sensitive(False)
+        self.sony_power_btn.connect("clicked", lambda *_: self.sony.power_off())
+        sc_hdr.append(self.sony_power_btn)
+        sc_card.append(sc_hdr)
+
+        self.sony_status_lbl = _lbl("Searching for paired Sony WH/WF/LinkBuds/CH headphones…", "sp-sub")
+        self.sony_status_lbl.set_wrap(True)
+        sc_card.append(self.sony_status_lbl)
+
+        s_anc_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.sony_anc_btns: dict[str, Gtk.Button] = {}
+        for key, title in (("nc", "Noise Cancel"), ("off", "Off"), ("asm", "Ambient Sound")):
+            b = Gtk.Button(label=title)
+            b.add_css_class("sp-chip")
+            b.set_hexpand(True)
+            b.set_sensitive(False)
+            b.connect("clicked", lambda _w, k=key: self.sony.set_anc(k))
+            self.sony_anc_btns[key] = b
+            s_anc_row.append(b)
+        sc_card.append(s_anc_row)
+
+        s_asm_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        s_asm_row.append(_lbl("Ambient Level", "sp-sub"))
+        self.sony_asm_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 20, 1)
+        self.sony_asm_scale.set_hexpand(True); self.sony_asm_scale.set_draw_value(False)
+        self.sony_asm_scale.set_sensitive(False)
+        self.sony_asm_scale.connect("value-changed", self._on_sony_asm_changed)
+        self.sony_asm_val = _lbl("10", "sp-mono-dim", xalign=1.0); self.sony_asm_val.set_size_request(28, -1)
+        s_asm_row.append(self.sony_asm_scale); s_asm_row.append(self.sony_asm_val)
+        sc_card.append(s_asm_row)
+
+        s_cb_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        s_cb_row.append(_lbl("Clear Bass", "sp-sub"))
+        self.sony_cb_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, -10, 10, 1)
+        self.sony_cb_scale.set_hexpand(True); self.sony_cb_scale.set_draw_value(False)
+        self.sony_cb_scale.set_sensitive(False)
+        self.sony_cb_scale.connect("value-changed", self._on_sony_cb_changed)
+        self.sony_cb_val = _lbl("0", "sp-mono-dim", xalign=1.0); self.sony_cb_val.set_size_request(32, -1)
+        s_cb_row.append(self.sony_cb_scale); s_cb_row.append(self.sony_cb_val)
+        sc_card.append(s_cb_row)
+
+        s_toggles = Gtk.FlowBox()
+        s_toggles.set_selection_mode(Gtk.SelectionMode.NONE)
+        s_toggles.set_max_children_per_line(2)
+        s_toggles.set_row_spacing(6); s_toggles.set_column_spacing(12)
+        self.sony_switches: dict[str, Gtk.Switch] = {}
+        for skey, sname, cb in (
+            ("asm_voice", "Focus on Voice", lambda v: self.sony.set_anc(self.sony_state.anc_mode, asm_voice=v)),
+            ("dsee", "DSEE Upscaling", lambda v: self.sony.set_dsee(v)),
+            ("speak", "Speak-to-Chat", lambda v: self.sony.set_speak_to_chat(v)),
+            ("wear", "Wearing Detection", lambda v: self.sony.set_wearing_detection(v)),
+            ("vg", "Voice Guidance", lambda v: self.sony.set_voice_guidance(v)),
+        ):
+            rw = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            tl = _lbl(sname, "sp-sub"); tl.set_hexpand(True)
+            sw = Gtk.Switch(); sw.set_valign(Gtk.Align.CENTER); sw.set_sensitive(False)
+            sw.connect("state-set", lambda _w, st, fn=cb: (fn(bool(st)) if not self._sony_syncing else None) or False)
+            self.sony_switches[skey] = sw
+            rw.append(tl); rw.append(sw)
+            s_toggles.append(rw)
+        sc_card.append(s_toggles)
+
+        s_dd_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self._sony_preset_ids = list(sony_mdr.EQ_PRESET_UI_ORDER)
+        self.sony_eq_dd = Gtk.DropDown.new_from_strings(
+            [f"EQ: {sony_mdr.EQ_PRESET_NAMES.get(p, str(p))}" for p in self._sony_preset_ids]
+        )
+        self.sony_eq_dd.set_hexpand(True); self.sony_eq_dd.set_sensitive(False)
+        self.sony_eq_dd.connect("notify::selected", self._on_sony_eq_selected)
+        self._sony_sleep_mins = [m for m, _ in sony_mdr.AUTO_POWER_OFF_OPTIONS]
+        self.sony_sleep_dd = Gtk.DropDown.new_from_strings(
+            [f"Off: {lbl}" for _, lbl in sony_mdr.AUTO_POWER_OFF_OPTIONS]
+        )
+        self.sony_sleep_dd.set_sensitive(False)
+        self.sony_sleep_dd.connect("notify::selected", self._on_sony_sleep_selected)
+        s_dd_row.append(self.sony_eq_dd); s_dd_row.append(self.sony_sleep_dd)
+        sc_card.append(s_dd_row)
+
+        self._sony_model_keys = ["auto"] + [m.key for m in sony_mdr.SONY_MODEL_HEROES]
+        self.sony_model_dd = Gtk.DropDown.new_from_strings(
+            ["3D Hero: Auto-detect model"] + [f"3D Hero: {m.display_name}" for m in sony_mdr.SONY_MODEL_HEROES]
+        )
+        self.sony_model_dd.set_hexpand(True)
+        prev_m = str(self.settings.get("sony_preview_model", "auto"))
+        if prev_m in self._sony_model_keys:
+            self.sony_model_dd.set_selected(self._sony_model_keys.index(prev_m))
+        self.sony_model_dd.connect("notify::selected", self._on_sony_model_selected)
+        sc_card.append(self.sony_model_dd)
+        box.append(sc_card)
+        self.sony_card = sc_card
 
         mc = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         mc.add_css_class("sp-row-block")
@@ -1518,6 +1708,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
             mb.append(b)
         mc.append(mb)
         box.append(mc)
+        self.p10_media_card = mc
 
         scroll.set_child(box)
         return scroll
@@ -1612,6 +1803,41 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         r.append(info); r.append(sw)
         return r, sw
 
+
+    def _build_discover_tab(self) -> Gtk.Widget:
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_propagate_natural_width(False)
+        scroll.set_propagate_natural_height(False)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        box.set_margin_end(4)
+        box.set_margin_bottom(10)
+
+        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        hero.add_css_class("sp-row-block")
+        hero.append(_lbl("DISCOVER", "sp-eyebrow"))
+        hero.append(_lbl("Get more out of your SA-HP P10", "sp-title-sm", xalign=0.0))
+        hero.append(_lbl("Quick guides and feature tips for Spigen Audio SA-HP P10.", "sp-sub", xalign=0.0))
+        box.append(hero)
+
+        tips = [
+            ("NOISE CONTROL", "Find the right ANC mode", "Adaptive adjusts automatically. Deep, Commuting, Indoor, and Anti-Wind target specific environments. Use Transparency when you need to hear around you."),
+            ("EQUALIZER", "Shape your sound", "The 10-band DSP EQ is stored on the headset, so your tuning stays active even when you switch devices. Try Harman for a balanced reference."),
+            ("GAMING MODE", "Lower latency when it matters", "Gaming Mode reduces audio delay for games and videos. Toggle it from My Device when you need tighter sync."),
+            ("POWER", "Auto power off", "Set a sleep timer to save battery when you forget to turn the headphones off. The timer runs on the headset hardware."),
+            ("BUTTONS", "Remap hardware controls", "Assign what single/double/triple click and long press do on the MFB and volume buttons. Changes are written to the headset."),
+            ("SIMPLE MODE", "Big buttons, plain language", "Simple Mode turns the app into large, easy controls for noise, volume, and playback. Good for quick use or accessibility."),
+        ]
+        for eyebrow, title, desc in tips:
+            card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            card.add_css_class("sp-row-block")
+            card.append(_lbl(eyebrow, "sp-eyebrow"))
+            card.append(_lbl(title, "sp-title-sm", xalign=0.0))
+            card.append(_lbl(desc, "sp-sub", xalign=0.0, wrap=True))
+            box.append(card)
+
+        scroll.set_child(box)
+        return scroll
     def _build_settings_tab(self) -> Gtk.Widget:
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -1924,6 +2150,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
     def _on_refresh(self, _btn) -> None:
         self._request_poll(deep=True)
         self.ble.refresh_hardware()
+        self.sony.refresh_hardware()
 
     def _on_simple_toggled(self, btn: Gtk.ToggleButton) -> None:
         self.simple_mode = btn.get_active()
@@ -1947,6 +2174,213 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
             self._rebuild_system()
         elif key == "settings":
             self._update_perf_readout()
+
+    def _is_sony_mode(self) -> bool:
+        pref = str(self.settings.get("device_pref", ""))
+        if pref == "sony":
+            return True
+        if pref == "spigen":
+            return False
+        if "sony_mode" in self.settings:
+            return bool(self.settings.get("sony_mode"))
+        snap_name = self.snap.name or ""
+        snap_is_sony = sony_mdr.is_sony_device_name(snap_name)
+        return bool((self.sony_state.connected or snap_is_sony) and not self.ble_state.connected)
+
+    def _refresh_active_hero_model(self) -> None:
+        snap_name = self.snap.name or ""
+        snap_is_sony = sony_mdr.is_sony_device_name(snap_name)
+        is_sony = self._is_sony_mode()
+        if is_sony:
+            prev_k = str(self.settings.get("sony_preview_model", "auto"))
+            if prev_k != "auto" and prev_k in sony_mdr.MODEL_HERO_BY_KEY:
+                model = sony_mdr.MODEL_HERO_BY_KEY[prev_k]
+            else:
+                detected = self.sony_state.name or (snap_name if snap_is_sony else "")
+                model = sony_mdr.match_model_hero(detected, fallback_key="wh_1000xm5")
+            if hasattr(self, "brand_sub_lbl"):
+                self.brand_sub_lbl.set_text(model.display_name)
+        else:
+            model = sony_mdr.MODEL_HERO_BY_KEY["spigen_p10"]
+            if hasattr(self, "brand_sub_lbl"):
+                self.brand_sub_lbl.set_text(snap_name or "SA-HP P10")
+        for attr in ("stage", "s_stage"):
+            st_view = getattr(self, attr, None)
+            if st_view is not None and hasattr(st_view, "set_model"):
+                st_view.set_model(model)
+        return is_sony
+
+    def _apply_mode_visibility(self) -> None:
+        is_sony = self._is_sony_mode()
+        # Hide P10-only hardware tabs when in Sony mode.
+        for key in ("eq", "buttons"):
+            btn = self._tab_btns.get(key)
+            if btn is not None:
+                btn.set_visible(not is_sony)
+        # Keep control tab visible (contains Sony card) and others visible.
+        if is_sony and self.pro_stack.get_visible_child_name() in ("eq", "buttons"):
+            self._switch_tab(self._tab_btns.get("control"), "control")
+        # Toggle P10-only cards inside control tab (keep system volume/media visible).
+        for name in ("p10_gaming_card", "p10_codec_card"):
+            w = getattr(self, name, None)
+            if w is not None:
+                w.set_visible(not is_sony)
+        sony_card = getattr(self, "sony_card", None)
+        if sony_card is not None:
+            sony_card.set_visible(is_sony)
+        # Sony model picker only meaningful in Sony mode.
+        dd = getattr(self, "sony_model_dd", None)
+        if dd is not None:
+            dd.set_visible(is_sony)
+
+    def _on_sony_mode_toggled(self, btn: Gtk.ToggleButton) -> None:
+        is_sony = bool(btn.get_active())
+        self.settings["sony_mode"] = is_sony
+        self.settings["device_pref"] = "sony" if is_sony else "spigen"
+        backend.save_settings(self.settings)
+        self._refresh_active_hero_model()
+        self._apply_mode_visibility()
+        # Re-apply current snapshots so names/buttons/stage reflect active brand.
+        try:
+            self._apply_sony_state(self.sony_state)
+        except Exception:
+            pass
+        try:
+            self._apply_audio(self.snap)
+        except Exception:
+            pass
+
+    def _on_sony_model_selected(self, dd: Gtk.DropDown, _pspec) -> None:
+        idx = int(dd.get_selected())
+        if 0 <= idx < len(self._sony_model_keys):
+            self.settings["sony_preview_model"] = self._sony_model_keys[idx]
+            backend.save_settings(self.settings)
+            self._refresh_active_hero_model()
+
+    def _on_sony_state(self, st: sony_mdr.SonyState) -> None:
+        GLib.idle_add(self._apply_sony_state, st)
+
+    def _apply_sony_state(self, st: sony_mdr.SonyState) -> bool:
+        if self._closed:
+            return False
+        self.sony_state = st
+        if st.mac and st.mac != self.settings.get("sony_mac_hint"):
+            self.settings["sony_mac_hint"] = st.mac
+            backend.save_settings(self.settings)
+        self._refresh_active_hero_model()
+        if not hasattr(self, "sony_status_lbl"):
+            return False
+        self._sony_syncing = True
+        try:
+            conn = st.connected
+            self.sony_conn_btn.set_label("Disconnect Sony" if conn else "Connect Sony")
+            self.sony_power_btn.set_sensitive(conn)
+            if conn:
+                parts = [st.name or "Sony Headphones", st.protocol_version.upper()]
+                if st.firmware:
+                    parts.append(f"FW {st.firmware}")
+                if st.audio_codec:
+                    parts.append(st.audio_codec)
+                if st.battery_left >= 0 or st.battery_right >= 0:
+                    bl = f"L {st.battery_left}%" if st.battery_left >= 0 else "L —"
+                    br = f"R {st.battery_right}%" if st.battery_right >= 0 else "R —"
+                    bc = f" · Case {st.battery_case}%" if st.battery_case >= 0 else ""
+                    parts.append(f"{bl} · {br}{bc}")
+                elif st.battery >= 0:
+                    parts.append(f"Battery {st.battery}%{' ⚡' if st.battery_charging else ''}")
+                self.sony_status_lbl.set_text(" · ".join(parts))
+            else:
+                self.sony_status_lbl.set_text(st.status_text)
+
+            for k, btn in self.sony_anc_btns.items():
+                btn.set_sensitive(conn)
+                if k == st.anc_mode:
+                    btn.add_css_class("sp-chip-on")
+                else:
+                    btn.remove_css_class("sp-chip-on")
+            self.sony_asm_scale.set_sensitive(conn and st.anc_mode == "asm")
+            self.sony_asm_scale.set_value(st.asm_level)
+            self.sony_asm_val.set_text(str(st.asm_level))
+            self.sony_cb_scale.set_sensitive(conn)
+            self.sony_cb_scale.set_value(st.clear_bass)
+            self.sony_cb_val.set_text(f"{st.clear_bass:+d}" if st.clear_bass else "0")
+
+            self.sony_switches["asm_voice"].set_active(st.asm_voice)
+            self.sony_switches["dsee"].set_active(st.dsee_enabled)
+            self.sony_switches["speak"].set_active(st.speak_to_chat)
+            self.sony_switches["wear"].set_active(st.wearing_detection)
+            self.sony_switches["vg"].set_active(st.voice_guidance)
+            for sw in self.sony_switches.values():
+                sw.set_sensitive(conn)
+
+            self.sony_eq_dd.set_sensitive(conn)
+            if st.eq_preset_id in self._sony_preset_ids:
+                self.sony_eq_dd.set_selected(self._sony_preset_ids.index(st.eq_preset_id))
+            self.sony_sleep_dd.set_sensitive(conn)
+            if st.auto_power_off in self._sony_sleep_mins:
+                self.sony_sleep_dd.set_selected(self._sony_sleep_mins.index(st.auto_power_off))
+        finally:
+            self._sony_syncing = False
+        # Keep main hero in sync when Sony mode is active.
+        if self._is_sony_mode():
+            try:
+                self._apply_mode_visibility()
+                sony_name = st.name or sony_mdr.match_model_hero("", fallback_key=str(self.settings.get("sony_preview_model", "wh_1000xm5"))).display_name
+                self.hero_name.set_label(sony_name)
+                sony_bat = st.battery if st.battery is not None and st.battery >= 0 else None
+                self.bat_ring.set_battery(sony_bat, bool(st.battery_charging), legacy=bool(self.settings.get("legacy_mode", False)))
+                sony_anc_key = "noise_cancelling" if st.anc_mode == "nc" else ("transparency" if st.anc_mode == "asm" else "off")
+                self.stage.set_state(st.connected, sony_anc_key)
+                self.s_stage.set_state(st.connected, sony_anc_key)
+                if st.connected:
+                    self.a2dp_pill.set_label("SONY ON")
+                    self.a2dp_pill.add_css_class("sp-status-live")
+                    self.conn_btn.set_label("Disconnect Sony")
+                    self.s_title.set_label("Sony Headphones Connected")
+                    self.s_sub.set_label(f"Battery: {sony_bat}%" if sony_bat is not None else "Connected")
+                    self.s_conn_btn.set_label("Disconnect Sony")
+                else:
+                    self.a2dp_pill.set_label("SONY OFF")
+                    self.a2dp_pill.remove_css_class("sp-status-live")
+                    self.conn_btn.set_label("Connect Sony")
+                    self.s_title.set_label("Sony Headphones")
+                    self.s_sub.set_label(st.status_text or "Tap Connect to link")
+                    self.s_conn_btn.set_label("Connect Sony")
+            except Exception:
+                pass
+        return False
+
+    def _on_sony_connect_clicked(self, *_args) -> None:
+        if self.sony_state.connected:
+            self.sony.disconnect()
+        else:
+            self.sony.reconnect_now()
+
+    def _on_sony_asm_changed(self, scale: Gtk.Scale) -> None:
+        v = int(round(scale.get_value()))
+        self.sony_asm_val.set_text(str(v))
+        if not self._sony_syncing and self.sony_state.connected:
+            self.sony.set_anc("asm", asm_level=v)
+
+    def _on_sony_cb_changed(self, scale: Gtk.Scale) -> None:
+        v = int(round(scale.get_value()))
+        self.sony_cb_val.set_text(f"{v:+d}" if v else "0")
+        if not self._sony_syncing and self.sony_state.connected:
+            self.sony.set_clear_bass(v)
+
+    def _on_sony_eq_selected(self, dd: Gtk.DropDown, _pspec) -> None:
+        if self._sony_syncing or not self.sony_state.connected:
+            return
+        idx = int(dd.get_selected())
+        if 0 <= idx < len(self._sony_preset_ids):
+            self.sony.set_eq_preset(self._sony_preset_ids[idx])
+
+    def _on_sony_sleep_selected(self, dd: Gtk.DropDown, _pspec) -> None:
+        if self._sony_syncing or not self.sony_state.connected:
+            return
+        idx = int(dd.get_selected())
+        if 0 <= idx < len(self._sony_sleep_mins):
+            self.sony.set_auto_power_off(self._sony_sleep_mins[idx])
 
     def _on_ble_state(self, st: ble_ctrl.BleState) -> None:
         if self._closed:
@@ -1983,7 +2417,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
                 (b.add_css_class if k == top_group else b.remove_css_class)("sp-big-btn-on")
                 b.set_sensitive(st.connected)
 
-            self.scene_row.set_visible(top_group == "anc")
+            self.scene_slot.set_visible(top_group == "anc")
             self.level_row.set_visible(top_group == "anc" and anc_def.has_levels)
             for k, b in self._scene_btns.items():
                 (b.add_css_class if k == st.anc_key else b.remove_css_class)("sp-chip-on")
@@ -2032,38 +2466,78 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         self._syncing = True
         legacy = bool(self.settings["legacy_mode"])
         try:
-            self.hero_name.set_label(snap.alias or snap.name)
-            bat = self.ble_state.battery if self.ble_state.battery is not None else snap.battery
-            self.bat_ring.set_battery(bat, self.ble_state.charging, legacy=legacy)
-            self.stage.set_state(self.ble_state.connected or snap.connected, self.ble_state.anc_key)
-            self.s_stage.set_state(self.ble_state.connected or snap.connected, self.ble_state.anc_key)
+            is_sony = self._is_sony_mode()
+            st = self.ble_state
+            sy = self.sony_state
+            self._refresh_active_hero_model()
+            self._apply_mode_visibility()
 
-            codec_short = backend.PROFILE_LABELS.get(snap.active_profile, (snap.active_profile or "—", ""))[0]
-            meta = []
-            if snap.connected and snap.active_profile:
-                meta.append(codec_short)
-            if snap.codec_decoded.get("Max Bitrate"):
-                meta.append(snap.codec_decoded["Max Bitrate"].split("(~")[-1].rstrip(")"))
-            if snap.sink_format:
-                meta.append(snap.sink_format)
-            if not snap.audio_available:
-                meta.append("Install pactl for audio control")
-            self.hero_meta.set_label("  ·  ".join(meta) if meta else (snap.mac or "Pair SA-HP P10 in Bluetooth"))
-
-            if snap.connected:
-                self.a2dp_pill.set_label("AUDIO ON")
-                self.a2dp_pill.add_css_class("sp-status-live")
-                self.conn_btn.set_label("Disconnect")
-                self.s_title.set_label("Headphones Connected")
-                self.s_sub.set_label(f"Battery: {bat}%" if bat is not None else "Connected")
-                self.s_conn_btn.set_label("Disconnect")
+            if is_sony:
+                sony_name = sy.name or sony_mdr.match_model_hero("", fallback_key=str(self.settings.get("sony_preview_model", "wh_1000xm5"))).display_name
+                self.hero_name.set_label(sony_name)
+                sony_bat = sy.battery if sy.battery is not None and sy.battery >= 0 else None
+                self.bat_ring.set_battery(sony_bat, bool(sy.battery_charging), legacy=legacy)
+                # stage shows connection/anc-ish state for Sony too
+                sony_anc_key = "noise_cancelling" if sy.anc_mode == "nc" else ("transparency" if sy.anc_mode == "asm" else "off")
+                self.stage.set_state(sy.connected, sony_anc_key)
+                self.s_stage.set_state(sy.connected, sony_anc_key)
+                meta = []
+                if sy.protocol_version:
+                    meta.append(sy.protocol_version.upper())
+                if sy.audio_codec:
+                    meta.append(sy.audio_codec)
+                if sy.firmware:
+                    meta.append(f"FW {sy.firmware}")
+                if not sy.connected:
+                    meta.append(sy.status_text or "Pair Sony headphones in Bluetooth")
+                self.hero_meta.set_label("  ·  ".join(meta) if meta else "Sony Sound Connect")
+                if sy.connected:
+                    self.a2dp_pill.set_label("SONY ON")
+                    self.a2dp_pill.add_css_class("sp-status-live")
+                    self.conn_btn.set_label("Disconnect Sony")
+                    self.s_title.set_label("Sony Headphones Connected")
+                    self.s_sub.set_label(f"Battery: {sony_bat}%" if sony_bat is not None else "Connected")
+                    self.s_conn_btn.set_label("Disconnect Sony")
+                else:
+                    self.a2dp_pill.set_label("SONY OFF")
+                    self.a2dp_pill.remove_css_class("sp-status-live")
+                    self.conn_btn.set_label("Connect Sony")
+                    self.s_title.set_label("Sony Headphones")
+                    self.s_sub.set_label(sy.status_text or "Tap Connect to link")
+                    self.s_conn_btn.set_label("Connect Sony")
             else:
-                self.a2dp_pill.set_label("OFFLINE")
-                self.a2dp_pill.remove_css_class("sp-status-live")
-                self.conn_btn.set_label("Connect")
-                self.s_title.set_label("Headphones Off")
-                self.s_sub.set_label("Tap Connect to link")
-                self.s_conn_btn.set_label("Connect")
+                self.hero_name.set_label(snap.alias or snap.name)
+                bat = st.battery if st.battery is not None else snap.battery
+                self.bat_ring.set_battery(bat, st.charging, legacy=legacy)
+                self.stage.set_state(st.connected or snap.connected, st.anc_key)
+                self.s_stage.set_state(st.connected or snap.connected, st.anc_key)
+
+                codec_short = backend.PROFILE_LABELS.get(snap.active_profile, (snap.active_profile or "—", ""))[0]
+                meta = []
+                if snap.connected and snap.active_profile:
+                    meta.append(codec_short)
+                if snap.codec_decoded.get("Max Bitrate"):
+                    meta.append(snap.codec_decoded["Max Bitrate"].split("(~")[-1].rstrip(")"))
+                if snap.sink_format:
+                    meta.append(snap.sink_format)
+                if not snap.audio_available:
+                    meta.append("Install pactl for audio control")
+                self.hero_meta.set_label("  ·  ".join(meta) if meta else (snap.mac or "Pair SA-HP P10 in Bluetooth"))
+
+                if snap.connected:
+                    self.a2dp_pill.set_label("AUDIO ON")
+                    self.a2dp_pill.add_css_class("sp-status-live")
+                    self.conn_btn.set_label("Disconnect")
+                    self.s_title.set_label("Headphones Connected")
+                    self.s_sub.set_label(f"Battery: {bat}%" if bat is not None else "Connected")
+                    self.s_conn_btn.set_label("Disconnect")
+                else:
+                    self.a2dp_pill.set_label("OFFLINE")
+                    self.a2dp_pill.remove_css_class("sp-status-live")
+                    self.conn_btn.set_label("Connect")
+                    self.s_title.set_label("Headphones Off")
+                    self.s_sub.set_label("Tap Connect to link")
+                    self.s_conn_btn.set_label("Connect")
 
             can_audio = bool(snap.connected and snap.sink_name)
             for w in (self.vol_scale, self.bal_scale, self.mute_btn, self.s_mute_btn):
@@ -2158,9 +2632,14 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
 
     def _rebuild_system(self) -> None:
         st = self.ble_state
+        sy = self.sony_state
+        is_sony = self._is_sony_mode()
         sig = (
+            is_sony,
             st.connected, st.ble_mac, st.firmware, st.anc_mode_raw, st.anc_scene_raw,
             st.anc_level, st.sleep_minutes, tuple(st.tx_rx_log[-8:]),
+            sy.connected, sy.mac, sy.name, sy.firmware, sy.protocol_version, sy.audio_codec,
+            sy.anc_mode, sy.asm_level, sy.battery, tuple(sy.tx_rx_log[-8:]),
             self.snap.connected, self.snap.sink_format, tuple(sorted(self.snap.codec_decoded.items())),
         )
         if sig == self._last_info_sig:
@@ -2170,23 +2649,43 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         while ch is not None:
             nx = ch.get_next_sibling(); self.sys_box.remove(ch); ch = nx
 
-        self.sys_box.append(self._kv_block("HARDWARE & BLE GATT", [
-            ("Classic MAC", self.snap.mac),
-            ("BLE Control MAC", st.ble_mac or "Searching…"),
-            ("Firmware", st.firmware or "—"),
-            ("Chipset", self.snap.chipset_label),
-            ("ANC Raw State", f"mode={st.anc_mode_raw} scene={st.anc_scene_raw} level={st.anc_level}"),
-            ("GATT Write UUID", st.write_uuid or "—"),
-            ("GATT Notify UUID", st.notify_uuid or "—"),
-        ]))
+        if is_sony:
+            self.sys_box.append(self._kv_block("SONY MDR (RFCOMM)", [
+                ("Name", sy.name or "—"),
+                ("MAC", sy.mac or "—"),
+                ("Firmware", sy.firmware or "—"),
+                ("Protocol", (sy.protocol_version or "—").upper()),
+                ("Codec", sy.audio_codec or "—"),
+                ("Battery", f"{sy.battery}%{' (Charging)' if sy.battery_charging else ''}" if sy.battery is not None and sy.battery >= 0 else "—"),
+                ("ANC Mode", sy.anc_mode or "—"),
+                ("ASM Level", str(sy.asm_level)),
+                ("Connection", "Connected" if sy.connected else (sy.status_text or "Disconnected")),
+            ]))
+            log_title = "LIVE SONY MDR LOG"
+            log_lines = sy.tx_rx_log[-10:]
+            empty_log = "No Sony MDR packets yet."
+        else:
+            self.sys_box.append(self._kv_block("HARDWARE & BLE GATT", [
+                ("Classic MAC", self.snap.mac),
+                ("BLE Control MAC", st.ble_mac or "Searching…"),
+                ("Firmware", st.firmware or "—"),
+                ("Chipset", self.snap.chipset_label),
+                ("ANC Raw State", f"mode={st.anc_mode_raw} scene={st.anc_scene_raw} level={st.anc_level}"),
+                ("GATT Write UUID", st.write_uuid or "—"),
+                ("GATT Notify UUID", st.notify_uuid or "—"),
+            ]))
+            log_title = "LIVE RCSP PACKET LOG"
+            log_lines = st.tx_rx_log[-10:]
+            empty_log = "No BLE packets yet."
+
         tp = [("PipeWire Format", self.snap.sink_format or "—")]
         tp.extend(self.snap.codec_decoded.items())
         self.sys_box.append(self._kv_block("A2DP TRANSPORT", tp))
 
         log_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         log_card.add_css_class("sp-row-block")
-        log_card.append(_lbl("LIVE RCSP PACKET LOG", "sp-eyebrow"))
-        ll = _lbl("\n".join(st.tx_rx_log[-10:]) if st.tx_rx_log else "No BLE packets yet.", "sp-console", wrap=True)
+        log_card.append(_lbl(log_title, "sp-eyebrow"))
+        ll = _lbl("\n".join(log_lines) if log_lines else empty_log, "sp-console", wrap=True)
         ll.set_wrap_mode(Pango.WrapMode.CHAR)
         ll.set_width_chars(1)
         ll.set_max_width_chars(72)
@@ -2195,7 +2694,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
         log_card.append(ll)
         self.sys_box.append(log_card)
 
-        credit = _lbl("Spigen Pulse · Developed by Asmit Upadhyay", "sp-mono-dim", xalign=0.5)
+        credit = _lbl("Sound Pulse · Developed by Asmit Upadhyay", "sp-mono-dim", xalign=0.5)
         credit.set_margin_top(4)
         credit.set_margin_bottom(4)
         self.sys_box.append(credit)
@@ -2269,6 +2768,29 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
             self.ble.set_key_mapping(key_num, action, ble_ctrl.KEY_FUNCTIONS[idx][0])
 
     def _on_toggle_connect(self, _btn) -> None:
+        if self._is_sony_mode():
+            self.conn_btn.set_sensitive(False)
+            self.s_conn_btn.set_sensitive(False)
+            was_connected = self.sony_state.connected
+
+            def work() -> None:
+                try:
+                    if was_connected:
+                        self.sony.disconnect()
+                    else:
+                        self.sony.reconnect_now()
+                finally:
+                    def done() -> bool:
+                        if self._closed:
+                            return False
+                        self.conn_btn.set_sensitive(True)
+                        self.s_conn_btn.set_sensitive(True)
+                        return False
+                    GLib.idle_add(done)
+
+            threading.Thread(target=work, daemon=True).start()
+            return
+
         self.conn_btn.set_sensitive(False)
         self.s_conn_btn.set_sensitive(False)
         was_connected = self.snap.connected
@@ -2394,6 +2916,7 @@ class SpigenPulseWindow(Adw.ApplicationWindow):
             pass
         self._style_sig_ids.clear()
         self.ble.close()
+        self.sony.close()
         self.cache.close()
         return False
 

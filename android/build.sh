@@ -45,9 +45,16 @@ OUT="$DIR/build"
 rm -rf "$OUT"
 mkdir -p "$OUT/compiled" "$OUT/gen" "$OUT/classes" "$OUT/dex"
 
-# Copy hero.png and generate crisp mipmap launcher icons from ../icon.png
+# Copy hero.png and all 2D model hero PNGs, and generate crisp mipmap launcher icons from ../icon.png
 mkdir -p "$DIR/res/drawable-nodpi"
 cp -f "$ROOT/hero.png" "$DIR/res/drawable-nodpi/hero.png"
+if [ -d "$ROOT/heroes" ]; then
+    for hf in "$ROOT/heroes"/*.png; do
+        [ -f "$hf" ] || continue
+        base="$(basename "$hf")"
+        cp -f "$hf" "$DIR/res/drawable-nodpi/hero_${base}"
+    done
+fi
 
 "$PYTHON" - "$ROOT/icon.png" "$DIR/res" <<'PY'
 import sys, pathlib, gi

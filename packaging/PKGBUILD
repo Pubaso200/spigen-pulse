@@ -1,10 +1,10 @@
 # Maintainer: Asmit Upadhyay
 pkgname=spigen-pulse
-pkgver=1.0.2
+pkgver=1.5.0
 pkgrel=1
-pkgdesc="Native Linux GTK4/Libadwaita companion app for Spigen Audio SA-HP P10 headphones"
+pkgdesc="Native Linux GTK4/Libadwaita companion app for Spigen Audio SA-HP P10 and Sony MDR headphones"
 arch=('any')
-url="https://github.com/Pubaso200/spigen-pulse"
+url="https://github.com/Pubaso200/sound-pulse"
 license=('MIT')
 depends=(
     'python'
@@ -46,8 +46,8 @@ package() {
     install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/spigen-pulse.desktop" <<'EOF'
 [Desktop Entry]
 Type=Application
-Name=Spigen Pulse
-Comment=Companion app for Spigen Audio SA-HP P10 headphones
+Name=Sound Pulse
+Comment=Companion app for Spigen SA-HP P10 and Sony MDR headphones
 Exec=spigen-pulse
 Icon=spigen-pulse
 Terminal=false

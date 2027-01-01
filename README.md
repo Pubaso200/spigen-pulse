@@ -1,11 +1,11 @@
 <div align="center">
   <img src="icon.png" width="112" alt="Spigen Pulse icon">
-  <h1>Spigen Pulse</h1>
-  <p><strong>Native companion app for the Spigen Audio SA-HP P10 (<code>SA2403</code>) wireless ANC headphones</strong><br>
-  for <strong>Linux</strong> (GTK4 + Libadwaita + Cairo), <strong>Windows 10/11</strong> (Edge WebView2 + WinRT BLE), and <strong>Android 7.0 – 17</strong> (native Java + BLE GATT).</p>
+  <h1>Sound Pulse</h1>
+  <p><strong>Native companion app for Spigen Audio SA-HP P10 (<code>SA2403</code>) and Sony MDR headphones</strong><br>
+  for <strong>Linux</strong> (GTK4 + Libadwaita + Cairo), <strong>Windows 10/11</strong> (Edge WebView2 + WinRT BLE), and <strong>Android 7.0 – 17</strong> (native Java + BLE GATT / RFCOMM).</p>
   <p><em>Developed by <strong>Asmit Upadhyay</strong></em></p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.0.2-white?style=flat-square" alt="Version 1.0.2">
+    <img src="https://img.shields.io/badge/version-1.5.0-white?style=flat-square" alt="Version 1.5.0">
     <img src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" alt="MIT License">
     <img src="https://img.shields.io/badge/Linux-GTK4%20%7C%20Libadwaita-orange?style=flat-square" alt="Linux GTK4">
     <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078D4?style=flat-square" alt="Windows 10/11">
@@ -17,15 +17,15 @@
 
 ## Download (No Terminal Needed for Windows & Android!)
 
-Grab the latest ready-to-run installers from **[Releases (v1.0.2)](https://github.com/Pubaso200/spigen-pulse/releases/latest)**:
+Grab the latest ready-to-run installers from **[Releases (v1.5.0)](https://github.com/Pubaso200/sound-pulse/releases/latest)**:
 
 | Platform | File | How to Install |
 | --- | --- | --- |
-| **Windows 10 / 11** | [`SpigenPulse.exe`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.2/SpigenPulse.exe) *(14 MB)* | Download & double-click — no Python, no terminal needed |
-| **Android 7.0 – 17** | [`SpigenPulse-v1.0.2.apk`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.2/SpigenPulse-v1.0.2.apk) *(345 KB)* | Download on phone & tap to install |
-| **Arch / CachyOS / Manjaro / EndeavourOS** | [`spigen-pulse-1.0.2-1-any.pkg.tar.zst`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.2/spigen-pulse-1.0.2-1-any.pkg.tar.zst) *(411 KB)* | `sudo pacman -U spigen-pulse-1.0.2-1-any.pkg.tar.zst` |
-| **All Other Linux Distros** | [`spigen-pulse-v1.0.2-linux.tar.gz`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.2/spigen-pulse-v1.0.2-linux.tar.gz) *(405 KB)* | Extract & run `./install.sh --install-deps` |
-| **Checksums** | [`SHA256SUMS.txt`](https://github.com/Pubaso200/spigen-pulse/releases/download/v1.0.2/SHA256SUMS.txt) | Verify download integrity |
+| **Windows 10 / 11** | [`SpigenPulse.exe`](https://github.com/Pubaso200/sound-pulse/releases/download/v1.5.0/SpigenPulse.exe) | Download & double-click — no Python, no terminal needed |
+| **Android 7.0 – 17** | [`SpigenPulse-v1.5.0.apk`](https://github.com/Pubaso200/sound-pulse/releases/download/v1.5.0/SpigenPulse-v1.5.0.apk) | Download on phone & tap to install |
+| **Arch / CachyOS / Manjaro / EndeavourOS** | [`spigen-pulse-1.5.0-1-any.pkg.tar.zst`](https://github.com/Pubaso200/sound-pulse/releases/download/v1.5.0/spigen-pulse-1.5.0-1-any.pkg.tar.zst) | `sudo pacman -U spigen-pulse-1.5.0-1-any.pkg.tar.zst` |
+| **All Other Linux Distros** | [`spigen-pulse-v1.5.0-linux.tar.gz`](https://github.com/Pubaso200/sound-pulse/releases/download/v1.5.0/spigen-pulse-v1.5.0-linux.tar.gz) | Extract & run `./install.sh --install-deps` |
+| **Checksums** | [`SHA256SUMS.txt`](https://github.com/Pubaso200/sound-pulse/releases/download/v1.5.0/SHA256SUMS.txt) | Verify download integrity |
 
 ---
 
@@ -101,7 +101,7 @@ Grab the latest ready-to-run installers from **[Releases (v1.0.2)](https://githu
 ## Install — Linux (All Major Distros)
 
 ```bash
-git clone https://github.com/Pubaso200/spigen-pulse.git
+git clone https://github.com/Pubaso200/sound-pulse.git
 cd spigen-pulse
 chmod +x install.sh uninstall.sh spigen-pulse
 ./install.sh --install-deps
@@ -198,7 +198,7 @@ adb install -r android/SpigenPulse.apk
 
 ## Changelog
 
-See [CHANGELOG.md](CHANGELOG.md) for version history. **v1.0.2** revamps the desktop layout for wide/fullscreen windows and fixes EQ slider adjustments snapping back.
+See [CHANGELOG.md](CHANGELOG.md) for version history. **v1.5.0** rebrands the app as Sound Pulse, adds Sony MDR support, and fixes the cross-platform Sony/P10 UI and control bugs.
 
 ## Known Issues & Limitations
 

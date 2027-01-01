@@ -33,7 +33,7 @@ modules:
         cat > /app/share/applications/dev.ryoku.spigenpulse.desktop <<'EOF'
         [Desktop Entry]
         Type=Application
-        Name=Spigen Pulse
+        Name=Sound Pulse
         Comment=Companion app for Spigen Audio SA-HP P10 headphones
         Exec=spigen-pulse
         Icon=dev.ryoku.spigenpulse

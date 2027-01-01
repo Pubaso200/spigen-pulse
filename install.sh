@@ -130,8 +130,8 @@ install_icons
 cat > "$DESKTOP_DST/spigen-pulse.desktop" <<EOF
 [Desktop Entry]
 Type=Application
-Name=Spigen Pulse
-Comment=Companion app for Spigen Audio SA-HP P10 headphones
+Name=Sound Pulse
+Comment=Companion app for Spigen SA-HP P10 and Sony MDR headphones
 Exec=$BIN_DST/spigen-pulse
 Icon=spigen-pulse
 Terminal=false
@@ -151,7 +151,7 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 
 echo ""
-echo "Installed Spigen Pulse to:"
+echo "Installed Sound Pulse to:"
 echo "  App:     $APP_DST"
 echo "  Command: $BIN_DST/spigen-pulse"
 echo "  Desktop: $DESKTOP_DST/spigen-pulse.desktop"
