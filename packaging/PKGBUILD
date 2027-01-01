@@ -32,6 +32,8 @@ package() {
         ble_ctrl.py \
         ble_winrt.py \
         rcsp.py \
+        sony_ctrl.py \
+        sony_mdr.py \
         themes.py \
         deps.py \
         win_app.py \
@@ -40,6 +42,7 @@ package() {
         icon.png \
         icon.ico \
         "$pkgdir/usr/share/spigen-pulse/"
+    cp -r heroes "$pkgdir/usr/share/spigen-pulse/heroes"
     cp -r web_ui "$pkgdir/usr/share/spigen-pulse/web_ui"
     install -Dm755 spigen-pulse "$pkgdir/usr/bin/spigen-pulse"
 

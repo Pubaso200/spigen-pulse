@@ -31,8 +31,9 @@ Developed by Asmit Upadhyay.
 
 %install
 install -dm755 %{buildroot}%{_datadir}/spigen-pulse
-install -m644 app.py backend.py ble_ctrl.py ble_winrt.py rcsp.py themes.py deps.py win_app.py win_audio.py hero.png icon.png icon.ico \
+install -m644 app.py backend.py ble_ctrl.py ble_winrt.py rcsp.py sony_ctrl.py sony_mdr.py themes.py deps.py win_app.py win_audio.py hero.png icon.png icon.ico \
     %{buildroot}%{_datadir}/spigen-pulse/
+cp -r heroes %{buildroot}%{_datadir}/spigen-pulse/heroes
 cp -r web_ui %{buildroot}%{_datadir}/spigen-pulse/web_ui
 install -Dm755 spigen-pulse %{buildroot}%{_bindir}/spigen-pulse
 install -Dm644 /dev/stdin %{buildroot}%{_datadir}/applications/spigen-pulse.desktop <<'EOF'

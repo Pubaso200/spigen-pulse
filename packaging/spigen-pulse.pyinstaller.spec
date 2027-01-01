@@ -7,6 +7,7 @@ ROOT = Path(SPECPATH).resolve().parent
 
 datas = [
     (str(ROOT / "web_ui"), "web_ui"),
+    (str(ROOT / "heroes"), "heroes"),
     (str(ROOT / "hero.png"), "."),
     (str(ROOT / "icon.png"), "."),
     (str(ROOT / "icon.ico"), "."),

@@ -30,6 +30,8 @@ FILES=(
     LICENSE
     rcsp.py
     README.md
+    sony_ctrl.py
+    sony_mdr.py
     spigen-pulse
     themes.py
     uninstall.sh
@@ -38,6 +40,7 @@ FILES=(
 )
 
 DIRS=(
+    heroes
     web_ui
 )
 
