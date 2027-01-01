@@ -31,9 +31,9 @@ Grab the latest ready-to-run installers from **[Releases (v1.5.0)](https://githu
 
 ## Screenshots
 
-### Linux — Native GTK4 + Libadwaita + Cairo
+### Desktop (PC) — Fullscreen
 <p align="center">
-  <img src="docs/screenshots/linux-desktop.png" width="760" alt="Spigen Pulse on Linux GTK4">
+  <img src="docs/screenshots/pc-fullscreen.png" width="960" alt="Sound Pulse desktop fullscreen">
 </p>
 
 ### Windows 10/11 — Edge WebView2 + Canvas (Frosted Glass & Obsidian)
